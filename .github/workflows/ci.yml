@@ -75,6 +75,11 @@ jobs:
           export MIGRATION_DATABASE_URL="$TEST_DATABASE_URL"
           pnpm db:migrate
 
+      - name: Provision the RLS secret after migrations
+        # The first provision runs before sgr_rls_secrets exists, so it cannot
+        # install the secret. Repeat it after migrate, as documented for RLS.
+        run: pnpm db:roles:provision
+
       - name: Database and API integration
         run: pnpm test:integration
 
