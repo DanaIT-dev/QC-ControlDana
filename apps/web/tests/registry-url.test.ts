@@ -1,6 +1,7 @@
 import { parseRegistryListQuery } from '@sgr-registry/domain';
 import { describe, expect, it } from 'vitest';
 import {
+  formatCalendarDate,
   REGISTRY_FILTER_HISTORY_MODE,
   REGISTRY_SEARCH_DRAFT_HISTORY_MODE,
   registryLocation,
@@ -20,6 +21,29 @@ describe('registry URL navigation helper', () => {
       method: 'push',
     });
     expect(next.page).toBe(1);
+  });
+
+  it('keeps page size and sort when a room filter returns to the first page', () => {
+    const current = {
+      ...empty,
+      page: 4,
+      pageSize: 25 as const,
+      sortBy: 'objectName' as const,
+      sortDirection: 'asc' as const,
+    };
+    const next = withPageReset({ ...current, location: 'кв. 224' });
+    expect(next.page).toBe(1);
+    expect(next.pageSize).toBe(25);
+    expect(next.sortBy).toBe('objectName');
+    expect(next.sortDirection).toBe('asc');
+    expect(registryLocation(next)).toContain('location=');
+    expect(registryLocation(next)).toContain('pageSize=25');
+    expect(registryLocation(next)).not.toContain('page=');
+  });
+
+  it('formats the act date from the calendar string', () => {
+    expect(formatCalendarDate('2026-12-01')).toBe('01.12.2026');
+    expect(formatCalendarDate(null)).toBe('—');
   });
 
   it('uses replace while search is being typed and skips identical URLs', () => {

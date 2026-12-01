@@ -387,7 +387,7 @@ export class OperationsService {
     const ctx = actorContext(user, request);
     await this.requireVisibleAct(user, actId);
     return this.prisma.client.$transaction(async (tx) => {
-      const current = await this.requireVisibleActOn(tx, user, actId);
+      const current = await this.lockVisibleAct(tx, user, actId);
       if (current.status === 'CANCELLED') {
         throw new NotFoundException('Запись не найдена');
       }
@@ -440,18 +440,10 @@ export class OperationsService {
       ) {
         return { id: current.id, version: current.version };
       }
-      if (!identityLocked && !current.officialNumber && nextFormCode && nextIssuedOn) {
-        const number = await allocateActNumber(tx, nextFormCode, nextIssuedOn);
-        await tx.act.update({
-          where: { id: actId },
-          data: {
-            officialNumber: number.officialNumber,
-            formCode: number.formCode,
-            year: number.year,
-            sequence: number.sequence,
-          },
-        });
-      }
+      const allocatedNumber =
+        !identityLocked && !current.officialNumber && nextFormCode && nextIssuedOn
+          ? await allocateActNumber(tx, nextFormCode, nextIssuedOn)
+          : null;
       const updated = await tx.act.updateMany({
         where: { id: actId, version: input.expectedVersion },
         data: {
@@ -459,7 +451,14 @@ export class OperationsService {
           customerOrganizationId: nextCustomerId,
           ...(identityLocked
             ? {}
-            : { formCode: current.officialNumber ? current.formCode : nextFormCode }),
+            : allocatedNumber
+              ? {
+                  officialNumber: allocatedNumber.officialNumber,
+                  formCode: allocatedNumber.formCode,
+                  year: allocatedNumber.year,
+                  sequence: allocatedNumber.sequence,
+                }
+              : { formCode: current.officialNumber ? current.formCode : nextFormCode }),
           issuedOn: nextIssuedOn,
           fillingEngineerId: nextFillingEngineerId,
           version: { increment: 1 },
@@ -899,8 +898,11 @@ export class OperationsService {
   ) {
     const input = parseCommandBody(completeDefectRequestSchema, body);
     const ctx = actorContext(user, request);
-    const item = await this.requireVisibleDefect(user, defectItemId);
+    const item = await this.requireVisibleDefect(user, defectItemId, { includeCancelled: true });
     const act = await this.requireVisibleAct(user, item.actId);
+    if (act.status === 'CANCELLED') {
+      throw new InvalidTransitionError('Нельзя исполнить дефект аннулированного акта');
+    }
     if (act.status === 'NEW' || act.startedAt == null) {
       throw new InvalidTransitionError('Нельзя исполнить дефект до начала работы по акту');
     }
@@ -926,6 +928,9 @@ export class OperationsService {
     try {
       result = await this.prisma.client.$transaction(async (tx) => {
         const lockedAct = await this.lockVisibleAct(tx, user, item.actId);
+        if (lockedAct.status === 'CANCELLED') {
+          throw new InvalidTransitionError('Нельзя исполнить дефект аннулированного акта');
+        }
         if (lockedAct.closureMethod === 'WITHOUT_INSPECTION') {
           throw new InvalidTransitionError('Акт закрыт без проверки');
         }
@@ -1023,8 +1028,11 @@ export class OperationsService {
     const input = parseCommandBody(submitDefectForInspectionRequestSchema, body);
     const comment = normalizeRequiredReason(input.comment);
     const ctx = actorContext(user, request);
-    const item = await this.requireVisibleDefect(user, defectItemId);
+    const item = await this.requireVisibleDefect(user, defectItemId, { includeCancelled: true });
     const act = await this.requireVisibleAct(user, item.actId);
+    if (act.status === 'CANCELLED') {
+      throw new InvalidTransitionError('Нельзя передать на проверку дефект аннулированного акта');
+    }
     if (act.status === 'NEW' || act.startedAt == null) {
       throw new InvalidTransitionError(
         'Нельзя передать дефект на проверку до начала работы по акту',
@@ -1052,6 +1060,9 @@ export class OperationsService {
     assertInstantNotBefore(submittedAt, item.createdAt);
     const result = await this.prisma.client.$transaction(async (tx) => {
       const lockedAct = await this.lockVisibleAct(tx, user, item.actId);
+      if (lockedAct.status === 'CANCELLED') {
+        throw new InvalidTransitionError('Нельзя передать на проверку дефект аннулированного акта');
+      }
       if (lockedAct.closureMethod === 'WITHOUT_INSPECTION') {
         throw new InvalidTransitionError('Акт закрыт без проверки');
       }
@@ -1145,8 +1156,11 @@ export class OperationsService {
   ) {
     const input = parseCommandBody(acceptDefectRepairRequestSchema, body);
     const ctx = actorContext(user, request);
-    const item = await this.requireVisibleDefect(user, defectItemId);
+    const item = await this.requireVisibleDefect(user, defectItemId, { includeCancelled: true });
     const act = await this.requireVisibleAct(user, item.actId);
+    if (act.status === 'CANCELLED') {
+      throw new InvalidTransitionError('Нельзя принять устранение по аннулированному акту');
+    }
     if (act.status === 'NEW' || act.startedAt == null) {
       throw new InvalidTransitionError('Нельзя принять устранение до начала работы по акту');
     }
@@ -1180,6 +1194,9 @@ export class OperationsService {
     );
     const result = await this.prisma.client.$transaction(async (tx) => {
       const lockedAct = await this.lockVisibleAct(tx, user, item.actId);
+      if (lockedAct.status === 'CANCELLED') {
+        throw new InvalidTransitionError('Нельзя принять устранение по аннулированному акту');
+      }
       if (lockedAct.closureMethod === 'WITHOUT_INSPECTION') {
         throw new InvalidTransitionError('Акт закрыт без проверки');
       }
@@ -1287,7 +1304,7 @@ export class OperationsService {
     const input = parseCommandBody(rejectDefectRepairRequestSchema, body);
     const reason = normalizeRequiredReason(input.reason);
     const ctx = actorContext(user, request);
-    const item = await this.requireVisibleDefect(user, defectItemId);
+    const item = await this.requireVisibleDefect(user, defectItemId, { includeCancelled: true });
     const liableCount = await this.prisma.client.defectItemLiableOrganization.count({
       where: { defectItemId },
     });
@@ -1307,6 +1324,9 @@ export class OperationsService {
     assertInstantNotBefore(rejectedAt, item.createdAt);
     const result = await this.prisma.client.$transaction(async (tx) => {
       const lockedAct = await this.lockVisibleAct(tx, user, item.actId);
+      if (lockedAct.status === 'CANCELLED') {
+        throw new InvalidTransitionError('Нельзя вернуть на доработку дефект аннулированного акта');
+      }
       if (lockedAct.closureMethod === 'WITHOUT_INSPECTION') {
         throw new InvalidTransitionError('Акт закрыт без проверки');
       }
@@ -1772,7 +1792,7 @@ export class OperationsService {
       };
     }
     const result = await this.prisma.client.$transaction(async (tx) => {
-      const current = await tx.act.findUniqueOrThrow({ where: { id: actId } });
+      const current = await this.lockVisibleAct(tx, user, actId);
       if (current.status === 'CANCELLED') {
         return {
           id: current.id,
@@ -1980,7 +2000,7 @@ export class OperationsService {
   ) {
     const input = parseCommandBody(reopenDefectRequestSchema, body);
     const ctx = actorContext(user, request);
-    const item = await this.requireVisibleDefect(user, defectItemId);
+    const item = await this.requireVisibleDefect(user, defectItemId, { includeCancelled: true });
     const reason = normalizeRequiredReason(input.reason);
     const next = reopenDefectItem(
       { id: item.id, actId: item.actId, status: item.status, readyAt: item.readyAt },
@@ -1988,6 +2008,9 @@ export class OperationsService {
     );
     const result = await this.prisma.client.$transaction(async (tx) => {
       const lockedAct = await this.lockVisibleAct(tx, user, item.actId);
+      if (lockedAct.status === 'CANCELLED') {
+        throw new InvalidTransitionError('Нельзя вернуть в работу дефект аннулированного акта');
+      }
       if (
         lockedAct.closureMethod === 'WITHOUT_INSPECTION' ||
         item.closureMethod === 'WITHOUT_INSPECTION'
@@ -2858,13 +2881,17 @@ export class OperationsService {
     return act;
   }
 
-  private async requireVisibleDefect(user: AuthenticatedUser, defectItemId: string) {
+  private async requireVisibleDefect(
+    user: AuthenticatedUser,
+    defectItemId: string,
+    options?: { includeCancelled?: boolean },
+  ) {
     if (!UUID_PATTERN.test(defectItemId)) {
       throw new NotFoundException('Запись не найдена');
     }
     const scope = await resolveRegistryAccessScope(this.prisma.client, user);
     const item = await this.prisma.client.defectItem.findFirst({
-      where: { id: defectItemId, AND: [scope.defectItemWhere()] },
+      where: { id: defectItemId, AND: [scope.defectItemWhere(options)] },
     });
     if (!item) {
       throw new NotFoundException('Запись не найдена');

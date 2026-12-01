@@ -643,6 +643,7 @@ describe('registry query parsing', () => {
     expect(parsed.sortBy).toBe('issuedOn');
     expect(parsed.sortDirection).toBe('desc');
     expect(parsed.search).toBeNull();
+    expect(parsed.location).toBeNull();
     expect(parsed.unmatchedEngineers).toBe(false);
     expect(parsed.importedOnly).toBe(false);
     expect(parseRegistryListQuery({ pageSize: '30' }).pageSize).toBe(50);
@@ -675,6 +676,38 @@ describe('registry query parsing', () => {
     expect(parseRegistryListQuery({ statuses: 'NEW' }).statuses).toEqual(['NEW']);
     expect(parseRegistryListQuery({ statuses: 'CANCELLED' }).statuses).toEqual(['CANCELLED']);
     expect(parseRegistryListQuery({ pageSize: '50abc' }).pageSize).toBe(50);
+  });
+
+  it('treats a room query as trimmed text and keeps sort and page size', () => {
+    expect(parseRegistryListQuery({ location: '  кв. 224  ' }).location).toBe('кв. 224');
+    expect(parseRegistryListQuery({ location: '   ' }).location).toBeNull();
+    expect(parseRegistryListQuery({ location: '%_подвал' }).location).toBe('%_подвал');
+    const parsed = parseRegistryListQuery({
+      location: '224',
+      page: '4',
+      pageSize: '25',
+      sortBy: 'objectName',
+      sortDirection: 'asc',
+    });
+    expect(parsed.location).toBe('224');
+    expect(parsed.pageSize).toBe(25);
+    expect(parsed.sortBy).toBe('objectName');
+    expect(parsed.sortDirection).toBe('asc');
+    const serialized = serializeRegistryQuery({ ...parsed, page: 1 });
+    expect(serialized.location).toBe('224');
+    expect(serialized.pageSize).toBe('25');
+    expect(serialized.sortBy).toBe('objectName');
+    expect(serialized.page).toBeUndefined();
+    expect(countActiveRegistryFilters(parsed)).toBe(1);
+    expect(() => parseRegistryListQuery({ location: 'Я'.repeat(201) })).toThrow(RegistryQueryError);
+  });
+
+  it('keeps an act calendar day at UTC noon in Minsk and a western zone', () => {
+    const stored = calendarDateToUtcNoon('2026-12-01');
+    expect(stored.toISOString()).toBe('2026-12-01T12:00:00.000Z');
+    expect(calendarDateInTimeZone(stored, 'Europe/Minsk')).toBe('2026-12-01');
+    expect(calendarDateInTimeZone(stored, 'America/Los_Angeles')).toBe('2026-12-01');
+    expect(calendarDateInTimeZone(stored, 'UTC')).toBe('2026-12-01');
   });
 });
 

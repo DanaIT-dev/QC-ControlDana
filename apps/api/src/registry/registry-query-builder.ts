@@ -43,6 +43,21 @@ export async function personSearchDefectItemIds(
   return rows.map((row) => row.id);
 }
 
+export const LOCATION_MATCH_NONE = '00000000-0000-4000-8000-000000000099';
+
+export async function locationMatchedDefectIds(
+  prisma: { $queryRaw: Prisma.TransactionClient['$queryRaw'] },
+  location: string,
+): Promise<string[]> {
+  const rows = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT d.id
+    FROM public.defect_items d
+    WHERE d.location IS NOT NULL
+      AND public.sgr_fold_search_text(d.location) LIKE public.sgr_like_contains(${location}) ESCAPE '\\'
+  `;
+  return rows.map((row) => row.id);
+}
+
 export function searchWhere(
   search: string | null,
   personDefectIds: string[] = [],
@@ -138,6 +153,7 @@ export function registryListWhere(
   todayIso: string,
   warningDays: number,
   personSearchDefectIds: string[] = [],
+  locationDefectIds: string[] | null = null,
 ): Prisma.DefectItemWhereInput {
   const parts: Prisma.DefectItemWhereInput[] = [
     scope.defectItemWhere({ includeCancelled: query.statuses.includes('CANCELLED') }),
@@ -198,6 +214,11 @@ export function registryListWhere(
       OR: query.deadlineState.map((state) => deadlineStateWhere(state, todayIso, warningDays)),
     });
   }
+  if (locationDefectIds) {
+    parts.push({
+      id: { in: locationDefectIds.length > 0 ? locationDefectIds : [LOCATION_MATCH_NONE] },
+    });
+  }
   return { AND: parts };
 }
 
@@ -206,6 +227,7 @@ export function emptyActListWhere(
   query: RegistryListQuery,
 ): Prisma.ActWhereInput | null {
   if (
+    query.location ||
     query.defectTypeIds.length > 0 ||
     query.liableOrganizationIds.length > 0 ||
     query.responsibleEngineerIds.length > 0 ||

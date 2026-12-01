@@ -48,7 +48,8 @@ pnpm dev
 | `pnpm typecheck`               | TypeScript                                                     |
 | `pnpm test`                    | Unit-тесты                                                     |
 | `pnpm test:integration`        | Integration-тесты только против `*_test` базы                  |
-| `pnpm test:e2e`                | Playwright: только `sgr_registry_e2e`, не development          |
+| `pnpm test:e2e`                | Playwright: только `sgr_registry_e2e`, синтетический импорт    |
+| `pnpm test:e2e:historical`     | Отдельная приёмка исходного Excel; без файла это ошибка        |
 | `pnpm test:attachments:stream` | Streaming/RSS против test bucket объектного хранилища          |
 | `pnpm test:sla:performance`    | 100k DefectItem, cursor evaluator, без массовой email-отправки |
 | `pnpm format:check`            | Проверка Prettier                                              |

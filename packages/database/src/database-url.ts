@@ -35,6 +35,27 @@ export function isLoopbackHost(hostname: string): boolean {
   return host === 'localhost' || host === '127.0.0.1' || host === '::1';
 }
 
+export function isAcceptedDatabaseServerAddress(address: string): boolean {
+  if (address === 'local' || isLoopbackHost(address)) {
+    return true;
+  }
+  const parts = address.split('.').map((part) => Number(part));
+  if (
+    parts.length !== 4 ||
+    parts.some((part) => !Number.isInteger(part) || part < 0 || part > 255)
+  ) {
+    return false;
+  }
+  const [first, second] = parts;
+  if (first === 10) {
+    return true;
+  }
+  if (first === 172 && second !== undefined && second >= 16 && second <= 31) {
+    return true;
+  }
+  return first === 192 && second === 168;
+}
+
 export function remapDatabaseUrl(roleUrl: string, targetUrl: string): string {
   const role = new URL(roleUrl);
   const target = new URL(targetUrl);

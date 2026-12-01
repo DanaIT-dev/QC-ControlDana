@@ -263,6 +263,10 @@ export function ActDetailView({ actId, user }: { actId: string; user: SafeUserPr
           <CardTitle className="text-lg">Данные акта</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <Meta
+            label="Дата акта"
+            value={act.issuedOn ? formatCalendarDate(act.issuedOn) : 'Не указана'}
+          />
           <Meta label="Объект" value={displayObjectName(act.objectName)} />
           <Meta label="Адрес" value={blankLabel(act.objectAddress, act.draft)} />
           <Meta label="Заказчик" value={blankLabel(act.customerName, act.draft)} />

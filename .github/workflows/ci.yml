@@ -82,6 +82,8 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       - name: Full Playwright
+        # Core regression, including the synthetic import workbook.
+        # Historical source acceptance is `pnpm test:e2e:historical` and is not part of this job.
         run: pnpm test:e2e
         env:
           CI: 'true'

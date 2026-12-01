@@ -8,7 +8,11 @@ export {
 export { ALLOCATE_ACT_SEQUENCE_SQL } from './act-number-sql';
 export { allocateActNumber } from './act-number';
 export type { AllocatedActNumberRecord } from './act-number';
-export { assertSafeTestDatabaseUrl } from './test-database';
+export {
+  assertConnectedIsolatedDatabase,
+  assertIsolatedDatabaseUrl,
+  assertSafeTestDatabaseUrl,
+} from './test-database';
 export {
   assertOwnedTestPrefix,
   assertSafeTestBucket,
@@ -37,6 +41,7 @@ export {
   postgresUserOf,
   postgresHostOf,
   isLoopbackHost,
+  isAcceptedDatabaseServerAddress,
   remapDatabaseUrl,
   redisLogicalDbOf,
   remapRedisLogicalDb,

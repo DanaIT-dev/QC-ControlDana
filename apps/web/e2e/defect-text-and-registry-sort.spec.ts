@@ -86,7 +86,7 @@ test('empty defect text saves and the registry stays ordered by act date', async
   await chooseObject(page, objectName);
   await chooseCustomerAndForm(page);
   await page.getByLabel('Дата акта').fill('2026-11-02');
-  await page.getByLabel('Помещение').fill(lateLocation);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(lateLocation);
   await page.getByLabel('Описание').fill('Описание позднего акта');
   await chooseDirectoryOption(page, 'Вид дефекта', initialType);
   await page.getByRole('combobox', { name: 'Ответственный инженер' }).click();
@@ -103,7 +103,7 @@ test('empty defect text saves and the registry stays ordered by act date', async
   await chooseObject(page, objectName);
   await chooseCustomerAndForm(page);
   await page.getByLabel('Дата акта').fill('2020-03-01');
-  await page.getByLabel('Помещение').fill(earlyLocation);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(earlyLocation);
   await page.getByLabel('Описание').fill('Описание раннего акта');
   await chooseDirectoryOption(page, 'Вид дефекта', initialType);
   await saveAct(page);
@@ -111,7 +111,7 @@ test('empty defect text saves and the registry stays ordered by act date', async
   await page.goto('/acts/new');
   await chooseObject(page, objectName);
   await chooseCustomerAndForm(page);
-  await page.getByLabel('Помещение').fill(undatedLocation);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(undatedLocation);
   await page.getByLabel('Описание').fill('Акт без даты');
   await chooseDirectoryOption(page, 'Вид дефекта', initialType);
   await saveAct(page);
@@ -158,7 +158,7 @@ test('empty defect text saves and the registry stays ordered by act date', async
   await expect(page.getByText('В работе', { exact: true }).first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Редактировать дефект' }).click();
-  await page.getByLabel('Помещение').fill('');
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill('');
   await page.getByLabel('Описание').fill('');
   await chooseDirectoryOption(page, 'Вид дефекта', typeName);
   await page.getByRole('button', { name: 'Сохранить' }).click();

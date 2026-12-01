@@ -239,6 +239,21 @@ describe('filter chips', () => {
     });
     expect(chips.some((chip) => chip.label === 'Статус: В работе')).toBe(true);
     expect(chips.some((chip) => chip.label === 'Объект: 2')).toBe(true);
+    const locationChips = buildRegistryFilterChips(
+      { ...query, location: 'кв. 224' },
+      {
+        formCodes: [],
+        statuses: [],
+        objects: [],
+        defectTypes: [],
+        customers: [],
+        liableOrganizations: [],
+        responsibleEngineers: [],
+      },
+    );
+    const locationChip = locationChips.find((chip) => chip.id === 'location');
+    expect(locationChip?.label).toBe('Помещение: кв. 224');
+    expect(locationChip?.onRemoveQuery).toEqual({ location: null });
     const onRemove = vi.fn();
     const user = userEvent.setup();
     render(<FilterChips chips={chips} onRemove={onRemove} />);

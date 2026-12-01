@@ -2,9 +2,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { config as loadDotenv } from 'dotenv';
-import { Pool } from 'pg';
 import { applyTestDatabaseEnv } from '../src/test-env';
-import { assertSafeTestDatabaseUrl } from '../src/test-database';
+import { assertConnectedIsolatedDatabase, assertSafeTestDatabaseUrl } from '../src/test-database';
 
 const repoRoot = resolve(__dirname, '../../..');
 const envFile = existsSync(resolve(repoRoot, '.env'))
@@ -30,20 +29,15 @@ try {
 }
 
 async function main(): Promise<void> {
-  const pool = new Pool({ connectionString: databaseUrl, connectionTimeoutMillis: 3000 });
   try {
-    await pool.query('SELECT 1');
-  } catch {
-    console.error('Integration tests were not started: cannot connect to the test database.');
+    await assertConnectedIsolatedDatabase(databaseUrl ?? '', 'integration');
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Unsafe test database connection';
+    console.error(message);
     console.error(
       'Start local infrastructure: docker compose -f infra/docker/compose.yaml --env-file .env up -d',
     );
-    console.error(
-      'Then run: pnpm db:migrate  (against TEST_DATABASE_URL) and retry pnpm test:integration.',
-    );
     process.exit(1);
-  } finally {
-    await pool.end();
   }
 
   process.env.NODE_ENV = 'test';

@@ -27,6 +27,8 @@ export function RegistryFilters({
   searchDraft,
   onSearchDraft,
   onSearchSubmit,
+  locationDraft,
+  onLocationDraft,
   onChange,
   onReset,
   sheetOpen,
@@ -38,6 +40,8 @@ export function RegistryFilters({
   searchDraft: string;
   onSearchDraft: (value: string) => void;
   onSearchSubmit: () => void;
+  locationDraft: string;
+  onLocationDraft: (value: string) => void;
   onChange: (next: RegistryListQuery) => void;
   onReset: () => void;
   sheetOpen: boolean;
@@ -125,6 +129,28 @@ export function RegistryFilters({
             </p>
           ) : null}
         </div>
+      </div>
+      <div className="flex min-w-0 items-end gap-2" data-slot="registry-location">
+        <div className="grid min-w-0 flex-1 gap-1.5">
+          <Label htmlFor="registry-location">Помещение</Label>
+          <Input
+            id="registry-location"
+            value={locationDraft}
+            onChange={(event) => onLocationDraft(event.target.value)}
+            placeholder="Номер или наименование помещения"
+          />
+        </div>
+        {locationDraft.trim().length > 0 ? (
+          <Button
+            type="button"
+            variant="ghost"
+            className="h-11 shrink-0"
+            aria-label="Очистить поле помещения"
+            onClick={() => onLocationDraft('')}
+          >
+            Очистить
+          </Button>
+        ) : null}
       </div>
       <FilterChips
         chips={chips}

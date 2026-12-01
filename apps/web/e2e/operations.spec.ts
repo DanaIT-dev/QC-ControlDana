@@ -41,7 +41,7 @@ test.describe('operational workflow', () => {
     await page.getByRole('combobox', { name: 'Объект', exact: true }).click();
     await page.getByRole('option', { name: /Северный парк/ }).click();
     await chooseFirst(page, 'Заказчик');
-    await page.getByLabel('Помещение').fill('Квартира 101');
+    await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill('Квартира 101');
     await page.getByLabel('Описание').fill('Течь стояка');
     await page.getByRole('combobox', { name: 'Вид дефекта' }).first().click();
     expect(await page.getByRole('listbox').getByRole('option').count()).toBeGreaterThanOrEqual(22);
@@ -49,7 +49,7 @@ test.describe('operational workflow', () => {
     await page.getByRole('combobox', { name: 'Ответственный инженер' }).click();
     await page.getByRole('option').first().click();
     await page.getByRole('button', { name: 'Добавить дефект' }).click();
-    await page.getByLabel('Помещение').nth(1).fill('Квартира 102');
+    await page.getByRole('textbox', { name: 'Помещение', exact: true }).nth(1).fill('Квартира 102');
     await page.getByLabel('Описание').nth(1).fill('Окна');
     await page.getByRole('combobox', { name: 'Вид дефекта' }).nth(1).click();
     await page.getByRole('option').first().click();

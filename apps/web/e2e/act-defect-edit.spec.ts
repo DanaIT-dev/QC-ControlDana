@@ -76,7 +76,7 @@ test('engineer corrects a defect after starting the act and finishes it defect b
   await page.getByRole('option', { name: /Северный парк/ }).click();
   await page.getByRole('combobox', { name: 'Заказчик', exact: true }).click();
   await page.getByRole('option').first().click();
-  await page.getByLabel('Помещение').fill(location);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(location);
   await page.getByLabel('Описание').fill('Сначала выбран неверный вид');
   await page.getByRole('combobox', { name: 'Вид дефекта', exact: true }).click();
   await page.getByRole('option', { name: wrongType }).click();
@@ -109,7 +109,7 @@ test('engineer corrects a defect after starting the act and finishes it defect b
   await expect(page.getByText('В работе', { exact: true }).first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Добавить дефект' }).click();
-  await page.getByLabel('Помещение').fill(`Ванная ${stamp}`);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(`Ванная ${stamp}`);
   await page.getByLabel('Описание').fill('Вторая позиция');
   await page.getByRole('combobox', { name: 'Вид дефекта', exact: true }).click();
   await page.getByRole('option', { name: wrongType }).click();

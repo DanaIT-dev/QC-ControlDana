@@ -61,7 +61,7 @@ test('engineer submits a defect and closes the act without inspection', async ({
   await page.getByRole('option', { name: /Северный парк/ }).click();
   await page.getByRole('combobox', { name: 'Заказчик', exact: true }).click();
   await page.getByRole('option').first().click();
-  await page.getByLabel('Помещение').fill(location);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(location);
   await page.getByLabel('Описание').fill('Дефект для проверки и закрытия');
   await page.getByRole('combobox', { name: 'Вид дефекта', exact: true }).click();
   await page.getByRole('option').first().click();

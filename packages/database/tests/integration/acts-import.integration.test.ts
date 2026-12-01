@@ -205,24 +205,16 @@ describe('legacy acts importer', () => {
     await prisma.defectType.deleteMany({
       where: { name: { startsWith: `${MARKER} вид` } },
     });
-    await prisma.$executeRawUnsafe(
-      'ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_append_only',
-    );
-    try {
-      await prisma.auditLog.deleteMany({
-        where: {
-          OR: [
-            ...(createdUserIds.length > 0 ? [{ actorUserId: { in: createdUserIds } }] : []),
-            ...(createdUserIds.length > 0 ? [{ entityId: { in: createdUserIds } }] : []),
-          ],
-        },
-      });
-    } finally {
-      await prisma.$executeRawUnsafe(
-        'ALTER TABLE audit_logs ENABLE TRIGGER trg_audit_logs_append_only',
-      );
+    if (createdUserIds.length > 0) {
+      await prisma.user
+        .deleteMany({ where: { id: { in: createdUserIds } } })
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : '';
+          if (!message.includes('audit_logs')) {
+            throw error;
+          }
+        });
     }
-    await prisma.user.deleteMany({ where: { id: { in: createdUserIds } } });
     await appPrisma.$disconnect();
     await prisma.$disconnect();
   });

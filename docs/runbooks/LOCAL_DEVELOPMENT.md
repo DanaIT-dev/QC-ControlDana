@@ -116,7 +116,7 @@ pnpm test:sla:performance
 
 `pnpm test:registry:performance` создаёт ≥ 100 000 строк только в `sgr_registry_test`, снимает `EXPLAIN ANALYZE` типового list-запроса и удаляет performance-данные. Development-база не используется.
 
-Development-база `sgr_registry` не является тестовой. Integration-тесты требуют `TEST_DATABASE_URL` с именем `*_test` (`sgr_registry_test`). Playwright/`pnpm test:e2e` работает только с `sgr_registry_e2e` (Redis logical DB 14, prefix `sgr-e2e`, MinIO `sgr-attachments-e2e`, порты 3200/3201/3202). Параллельный запуск integration и Playwright не пересекается по БД, Redis namespace и bucket. Fixture-скрипты завершаются ошибкой до записи, если цель не `sgr_registry_e2e`. После прогона синтетические данные удаляются только из E2E-среды; development не очищается.
+Development-база `sgr_registry` не является тестовой. Integration-тесты требуют `TEST_DATABASE_URL` с именем `*_test` (`sgr_registry_test`) и до запуска читают `current_database()` на loopback-сервере. Playwright/`pnpm test:e2e` работает только с `sgr_registry_e2e` (Redis logical DB 14, prefix `sgr-e2e`, MinIO `sgr-attachments-e2e`, порты 3200/3201/3202) и импортирует синтетическую книгу. Исторический Excel проверяется отдельно: `pnpm test:e2e:historical`. Параллельный запуск integration и Playwright не пересекается по БД, Redis namespace и bucket. Fixture-скрипты завершаются ошибкой до записи, если цель не `sgr_registry_e2e`. После прогона синтетические данные удаляются только из E2E-среды; development не очищается.
 
 Если URL отсутствует или указывает на development/production базу, integration-команда завершается с ошибкой и не пропускает тесты.
 

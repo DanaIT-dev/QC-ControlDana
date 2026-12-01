@@ -48,6 +48,12 @@ export default defineConfig({
   projects: [
     {
       name: 'chromium',
+      testIgnore: '**/z-legacy-import.spec.ts',
+      use: { ...devices['Desktop Chrome'] },
+    },
+    {
+      name: 'historical',
+      testMatch: '**/z-legacy-import.spec.ts',
       use: { ...devices['Desktop Chrome'] },
     },
   ],

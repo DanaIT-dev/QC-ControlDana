@@ -74,7 +74,7 @@ test('unassigned engineer requests closure and an administrator confirms it', as
   await page.getByRole('option', { name: objectName }).click();
   await page.getByRole('combobox', { name: 'Заказчик', exact: true }).click();
   await page.getByRole('option').first().click();
-  await page.getByLabel('Помещение').fill(location);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(location);
   await page.getByLabel('Описание').fill('Дефект для согласования закрытия');
   await page.getByRole('combobox', { name: 'Вид дефекта', exact: true }).click();
   await page.getByRole('option').first().click();

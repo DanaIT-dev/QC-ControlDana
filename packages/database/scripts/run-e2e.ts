@@ -12,6 +12,10 @@ import {
   S3Client,
 } from '@aws-sdk/client-s3';
 import {
+  assertLegacyActsWorkbookSha256,
+  resolveLegacyActsWorkbook,
+} from '../../../apps/web/e2e/legacy-workbook-location';
+import {
   applyE2eEnv,
   assertE2eDatabaseTarget,
   databaseNameOf,
@@ -21,6 +25,8 @@ import {
   E2E_WEB_PORT,
   E2E_API_PORT,
   E2E_WORKER_HEALTH_PORT,
+  isAcceptedDatabaseServerAddress,
+  isLoopbackHost,
   postgresUrlWithoutSchema,
   TEST_SUPER_ADMIN_EMAIL,
   withDatabaseName,
@@ -430,70 +436,172 @@ async function assertE2eSuperAdmin(migrationUrl: string): Promise<void> {
   }
 }
 
+function forwardedArgs(): string[] {
+  return process.argv.slice(2).filter((arg) => arg !== '--');
+}
+
+function requestsHistorical(args: string[]): boolean {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? '';
+    if (arg === '--project=historical') {
+      return true;
+    }
+    if (arg === '--project' && args[index + 1] === 'historical') {
+      return true;
+    }
+  }
+  return false;
+}
+
+function assertLocalAddress(value: string, label: string): void {
+  let host: string;
+  try {
+    host = new URL(value.includes('://') ? value : `http://${value}`).hostname;
+  } catch {
+    throw new Error(`${label} is not a valid address`);
+  }
+  if (!isLoopbackHost(host) || /qc-dana\.by/i.test(value)) {
+    throw new Error(`${label} is not a local test target. Stopping before any write.`);
+  }
+}
+
+async function assertServerDatabase(connectionString: string, expectedName: string): Promise<void> {
+  const pool = new Pool({
+    connectionString: postgresUrlWithoutSchema(connectionString),
+    max: 1,
+  });
+  try {
+    const result = await pool.query<{ name: string; addr: string }>(
+      `SELECT current_database() AS name, COALESCE(host(inet_server_addr()), 'local') AS addr`,
+    );
+    const row = result.rows[0];
+    if (!row || row.name !== expectedName) {
+      throw new Error(
+        `Connected database "${row?.name ?? '(none)'}" is not "${expectedName}". Stopping before any write.`,
+      );
+    }
+    if (!isAcceptedDatabaseServerAddress(row.addr)) {
+      throw new Error(
+        `PostgreSQL server "${row.addr}" is not a local or private Docker address. Stopping before any write.`,
+      );
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+async function assertE2eRecipients(migrationUrl: string): Promise<void> {
+  const pool = new Pool({ connectionString: postgresUrlWithoutSchema(migrationUrl), max: 1 });
+  try {
+    await pool.query('SET ROLE sgr_owner');
+    const foreign = await pool.query<{ email: string }>(
+      `SELECT email FROM public.users WHERE split_part(email, '@', 2) <> 'example.sgr.local'`,
+    );
+    if (foreign.rows.length > 0) {
+      throw new Error(
+        'E2E database has a recipient outside example.sgr.local. Stopping before the application starts.',
+      );
+    }
+  } finally {
+    await pool.end();
+  }
+}
+
+function playwrightArgs(args: string[], historical: boolean): string[] {
+  if (args.length > 0) {
+    return args;
+  }
+  return [historical ? '--project=historical' : '--project=chromium'];
+}
+
 async function main(): Promise<void> {
   const original: NodeJS.ProcessEnv = { ...process.env };
-  const developmentName = databaseNameOf(required(original, 'POSTGRES_ADMIN_URL'));
+  const args = forwardedArgs();
+  const historical = process.env.SGR_E2E_PROJECT === 'historical' || requestsHistorical(args);
+  const adminUrl = required(original, 'POSTGRES_ADMIN_URL');
+  assertLocalAddress(adminUrl, 'POSTGRES_ADMIN_URL');
+  const developmentName = databaseNameOf(adminUrl);
   if (developmentName !== 'sgr_registry') {
     throw new Error(
       `Refusing to run Playwright against unexpected development database "${developmentName}"`,
     );
   }
+  if (historical) {
+    const legacyWorkbook = resolveLegacyActsWorkbook(repoRoot, original);
+    assertLegacyActsWorkbookSha256(legacyWorkbook);
+    process.env.LEGACY_ACTS_XLSX = legacyWorkbook;
+  }
+  await assertServerDatabase(withDatabaseName(adminUrl, 'postgres'), 'postgres');
   freeE2ePorts();
   await new Promise((resolveDelay) => {
     setTimeout(resolveDelay, 500);
   });
   const before = await captureDevelopmentSnapshot(original);
-  const e2eDatabaseUrl =
-    original.E2E_DATABASE_URL ??
-    withDatabaseName(required(original, 'POSTGRES_ADMIN_URL'), E2E_DATABASE_NAME);
+  const e2eDatabaseUrl = original.E2E_DATABASE_URL ?? withDatabaseName(adminUrl, E2E_DATABASE_NAME);
   applyE2eEnv(e2eDatabaseUrl, process.env);
   assertE2eDatabaseTarget(process.env);
+  assertLocalAddress(process.env.SMTP_HOST ?? '', 'SMTP_HOST');
+  assertLocalAddress(required(process.env, 'S3_ENDPOINT'), 'S3_ENDPOINT');
+  assertLocalAddress(process.env.WEB_ORIGIN ?? '', 'WEB_ORIGIN');
+  assertLocalAddress(process.env.PUBLIC_APP_URL ?? '', 'PUBLIC_APP_URL');
+  if (process.env.S3_BUCKET !== E2E_S3_BUCKET) {
+    throw new Error(`S3_BUCKET is not the E2E bucket. Stopping before any write.`);
+  }
   await ensureRedisE2eNamespace(required(process.env, 'REDIS_URL'), original);
 
-  await recreateE2eDatabase(required(original, 'POSTGRES_ADMIN_URL'));
-  run('pnpm', ['db:roles:provision'], original, 'db:roles:provision');
-  run('pnpm', ['db:migrate'], process.env, 'E2E migrate');
-  run('pnpm', ['db:roles:provision'], original, 'db:roles:provision after migrate');
-  run('pnpm', ['db:seed'], process.env, 'E2E seed');
-  run(
-    'pnpm',
-    ['--filter', '@sgr-registry/database', 'exec', 'tsx', 'scripts/ensure-test-super-admin.ts'],
-    process.env,
-    'E2E SUPER_ADMIN fixture',
-  );
-  await ensureE2eBucket(process.env);
-
-  const playwright = spawnSync(
-    'pnpm',
-    ['exec', 'playwright', 'test', ...process.argv.slice(2).filter((arg) => arg !== '--')],
-    {
-      cwd: repoRoot,
-      env: process.env,
-      encoding: 'utf8',
-      stdio: 'inherit',
-    },
-  );
-
+  let created = false;
+  let playwrightStatus: number | undefined;
   let isolationError: unknown;
   try {
-    await assertE2eSuperAdmin(required(process.env, 'MIGRATION_DATABASE_URL'));
-    const after = await captureDevelopmentSnapshot(original);
-    assertSnapshotsEqual(before, after);
-  } catch (error) {
-    isolationError = error;
+    await recreateE2eDatabase(adminUrl);
+    created = true;
+    await assertServerDatabase(required(process.env, 'MIGRATION_DATABASE_URL'), E2E_DATABASE_NAME);
+    run('pnpm', ['db:roles:provision'], original, 'db:roles:provision');
+    run('pnpm', ['db:migrate'], process.env, 'E2E migrate');
+    run('pnpm', ['db:roles:provision'], original, 'db:roles:provision after migrate');
+    run('pnpm', ['db:seed'], process.env, 'E2E seed');
+    run(
+      'pnpm',
+      ['--filter', '@sgr-registry/database', 'exec', 'tsx', 'scripts/ensure-test-super-admin.ts'],
+      process.env,
+      'E2E SUPER_ADMIN fixture',
+    );
+    await ensureE2eBucket(process.env);
+    await assertE2eRecipients(required(process.env, 'MIGRATION_DATABASE_URL'));
+
+    const playwright = spawnSync(
+      'pnpm',
+      ['exec', 'playwright', 'test', ...playwrightArgs(args, historical)],
+      {
+        cwd: repoRoot,
+        env: process.env,
+        encoding: 'utf8',
+        stdio: 'inherit',
+      },
+    );
+    playwrightStatus = playwright.status ?? 1;
+    try {
+      await assertE2eSuperAdmin(required(process.env, 'MIGRATION_DATABASE_URL'));
+      const after = await captureDevelopmentSnapshot(original);
+      assertSnapshotsEqual(before, after);
+    } catch (error) {
+      isolationError = error;
+    }
   } finally {
-    await dropE2eDatabase(required(original, 'POSTGRES_ADMIN_URL'));
-    await deleteE2eRedisKeys(required(process.env, 'REDIS_URL'));
-    await emptyE2eBucket(process.env);
+    if (created) {
+      await dropE2eDatabase(adminUrl);
+      await deleteE2eRedisKeys(required(process.env, 'REDIS_URL'));
+      await emptyE2eBucket(process.env);
+    }
   }
 
-  if (playwright.status !== 0) {
+  if ((playwrightStatus ?? 1) !== 0) {
     if (isolationError) {
       const isolationMessage =
         isolationError instanceof Error ? isolationError.message : 'development isolation failed';
       console.error(isolationMessage);
     }
-    process.exit(playwright.status ?? 1);
+    process.exit(playwrightStatus ?? 1);
   }
   if (isolationError) {
     throw isolationError;

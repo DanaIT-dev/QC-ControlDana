@@ -50,6 +50,7 @@ export interface RegistryListQuery {
   page: number;
   pageSize: RegistryPageSize;
   search: string | null;
+  location: string | null;
   formCodes: ActFormCode[];
   statuses: RegistryStatusFilter[];
   objectIds: string[];
@@ -166,6 +167,13 @@ export function parseRegistryListQuery(input: RegistryQueryInput): RegistryListQ
   }
   const search = trimmedSearch.length >= SEARCH_MIN_LENGTH ? trimmedSearch : null;
 
+  const locationRaw = Array.isArray(input.location) ? input.location[0] : input.location;
+  const trimmedLocation = locationRaw?.trim() ?? '';
+  if (trimmedLocation.length > SEARCH_MAX_LENGTH) {
+    throw new RegistryQueryError('Слишком длинный запрос помещения');
+  }
+  const location = trimmedLocation.length > 0 ? trimmedLocation : null;
+
   const formCodes = asList(input.formCodes).map((code) => {
     if (!ACT_FORM_CODES.includes(code as ActFormCode)) {
       throw new RegistryQueryError('Invalid form code');
@@ -206,6 +214,7 @@ export function parseRegistryListQuery(input: RegistryQueryInput): RegistryListQ
     page,
     pageSize,
     search,
+    location,
     formCodes,
     statuses,
     objectIds: parseIdList(input.objectIds, 'objectIds'),
@@ -258,6 +267,9 @@ export function serializeRegistryQuery(query: RegistryListQuery): Record<string,
   if (query.search) {
     params.search = query.search;
   }
+  if (query.location) {
+    params.location = query.location;
+  }
   const arrays: Array<[string, string[]]> = [
     ['formCodes', query.formCodes],
     ['statuses', query.statuses],
@@ -304,6 +316,7 @@ export function serializeRegistryQuery(query: RegistryListQuery): Record<string,
 export function countActiveRegistryFilters(query: RegistryListQuery): number {
   let count = 0;
   if (query.search) count += 1;
+  if (query.location) count += 1;
   if (query.formCodes.length) count += 1;
   if (query.statuses.length) count += 1;
   if (query.objectIds.length) count += 1;

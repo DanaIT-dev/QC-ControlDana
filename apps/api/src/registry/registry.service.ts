@@ -57,6 +57,7 @@ import { resolveRegistryAccessScope } from './registry-access-scope.js';
 import {
   deadlineStateWhere,
   emptyActListWhere,
+  locationMatchedDefectIds,
   personSearchDefectItemIds,
   registryListWhere,
 } from './registry-query-builder.js';
@@ -80,9 +81,24 @@ export class RegistryService {
     user: AuthenticatedUser,
     rawQuery: Record<string, unknown>,
   ): Promise<RegistryListResponse> {
-    const { query, scope, todayIso, warningDays, now, timeZone, personSearchDefectIds } =
-      await this.prepare(user, rawQuery);
-    const where = registryListWhere(scope, query, todayIso, warningDays, personSearchDefectIds);
+    const {
+      query,
+      scope,
+      todayIso,
+      warningDays,
+      now,
+      timeZone,
+      personSearchDefectIds,
+      locationDefectIds,
+    } = await this.prepare(user, rawQuery);
+    const where = registryListWhere(
+      scope,
+      query,
+      todayIso,
+      warningDays,
+      personSearchDefectIds,
+      locationDefectIds,
+    );
     const emptyWhere = emptyActListWhere(scope, query);
     const [defectKeys, emptyKeys] = await Promise.all([
       this.prisma.client.defectItem.findMany({
@@ -209,11 +225,16 @@ export class RegistryService {
     user: AuthenticatedUser,
     rawQuery: Record<string, unknown>,
   ): Promise<RegistrySummaryResponse> {
-    const { query, scope, todayIso, warningDays, personSearchDefectIds } = await this.prepare(
-      user,
-      rawQuery,
+    const { query, scope, todayIso, warningDays, personSearchDefectIds, locationDefectIds } =
+      await this.prepare(user, rawQuery);
+    const where = registryListWhere(
+      scope,
+      query,
+      todayIso,
+      warningDays,
+      personSearchDefectIds,
+      locationDefectIds,
     );
-    const where = registryListWhere(scope, query, todayIso, warningDays, personSearchDefectIds);
     const emptyWhere = emptyActListWhere(scope, query);
     const unfinishedDraftRows = await this.prisma.client.act.findMany({
       where: scope.emptyDraftWhere(),
@@ -771,6 +792,9 @@ export class RegistryService {
     const personSearchDefectIds = query.search
       ? await personSearchDefectItemIds(this.prisma.client, query.search)
       : [];
+    const locationDefectIds = query.location
+      ? await locationMatchedDefectIds(this.prisma.client, query.location)
+      : null;
     return {
       query,
       scope: await resolveRegistryAccessScope(this.prisma.client, user),
@@ -779,6 +803,7 @@ export class RegistryService {
       now,
       todayIso: calendarDateInTimeZone(now, timeZone),
       personSearchDefectIds,
+      locationDefectIds,
     };
   }
 

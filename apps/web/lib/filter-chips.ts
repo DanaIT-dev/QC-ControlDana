@@ -69,6 +69,13 @@ export function buildRegistryFilterChips(
           onRemoveQuery: { search: null },
         }
       : null,
+    query.location
+      ? {
+          id: 'location',
+          label: `Помещение: ${query.location}`,
+          onRemoveQuery: { location: null },
+        }
+      : null,
     chipForList('formCodes', 'Форма', query.formCodes, options?.formCodes ?? [], {
       formCodes: [],
     }),

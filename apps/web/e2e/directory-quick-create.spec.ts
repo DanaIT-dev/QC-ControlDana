@@ -60,7 +60,9 @@ test.describe('directory quick create and engineer select', () => {
     await login(page, ACCOUNTS.admin);
     await clickPrimaryNavItem(page, 'Создать акт');
     await expect(page.getByRole('heading', { name: 'Создание акта' })).toBeVisible();
-    await page.getByLabel('Помещение').fill('Квартира quick-create');
+    await page
+      .getByRole('textbox', { name: 'Помещение', exact: true })
+      .fill('Квартира quick-create');
     await page.getByLabel('Описание').fill('Сохраняется после добавления');
     const stamp = Date.now();
 
@@ -108,7 +110,9 @@ test.describe('directory quick create and engineer select', () => {
       `Е2Е quick работы ${stamp}`,
     );
 
-    await expect(page.getByLabel('Помещение')).toHaveValue('Квартира quick-create');
+    await expect(page.getByRole('textbox', { name: 'Помещение', exact: true })).toHaveValue(
+      'Квартира quick-create',
+    );
     await expect(page.getByLabel('Описание')).toHaveValue('Сохраняется после добавления');
     expect(applicationErrors(errors).filter((message) => /hydrat/i.test(message))).toEqual([]);
     expect(applicationErrors(errors)).toEqual([]);

@@ -75,7 +75,7 @@ async function createActFromForm(page: Page, location: string) {
   await page.getByRole('combobox', { name: 'Объект', exact: true }).click();
   await page.getByRole('option', { name: /Северный парк/ }).click();
   await chooseFirst(page, 'Заказчик');
-  await page.getByLabel('Помещение').fill(location);
+  await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill(location);
   await page.getByLabel('Описание').fill('Дефект для статуса нового акта');
   await chooseFirst(page, 'Вид дефекта');
   await page.getByLabel('Форма').click();

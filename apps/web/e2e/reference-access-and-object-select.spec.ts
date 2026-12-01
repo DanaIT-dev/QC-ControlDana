@@ -154,7 +154,7 @@ test.describe('reference access and linked object selection', () => {
     );
 
     await chooseFirst(page, 'Заказчик');
-    await page.getByLabel('Помещение').fill('Квартира связка');
+    await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill('Квартира связка');
     await page.getByLabel('Описание').fill('Связанный объект');
     await chooseFirst(page, 'Вид дефекта');
     await page.getByRole('combobox', { name: 'Ответственный инженер' }).click();
@@ -233,7 +233,7 @@ test.describe('reference access and linked object selection', () => {
     await expect(page.getByRole('option', { name: /Речной квартал/ })).toHaveCount(0);
     await page.getByRole('option', { name: /Северный парк/ }).click();
     await chooseFirst(page, 'Заказчик');
-    await page.getByLabel('Помещение').fill('Квартира инженера');
+    await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill('Квартира инженера');
     await page.getByLabel('Описание').fill('Создание с объекта');
     await chooseFirst(page, 'Вид дефекта');
     await page.getByRole('combobox', { name: 'Ответственный инженер' }).click();

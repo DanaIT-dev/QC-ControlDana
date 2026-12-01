@@ -104,7 +104,7 @@ test.describe('MANAGER role and profile editing', () => {
     await page.getByRole('combobox', { name: 'Объект', exact: true }).click();
     await page.getByRole('option', { name: /Северный парк/ }).click();
     await chooseFirst(page, 'Заказчик');
-    await page.getByLabel('Помещение').fill('Квартира 201');
+    await page.getByRole('textbox', { name: 'Помещение', exact: true }).fill('Квартира 201');
     await page.getByLabel('Описание').fill('Дефект руководителя');
     await page.getByRole('combobox', { name: 'Вид дефекта' }).first().click();
     await page.getByRole('option').first().click();

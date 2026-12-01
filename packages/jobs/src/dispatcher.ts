@@ -284,9 +284,13 @@ export class NotificationDispatcher {
       if (payload.type.startsWith('SLA_') && payload.defectItemId) {
         const currentDefect = await this.prisma.defectItem.findUnique({
           where: { id: payload.defectItemId },
-          select: { status: true },
+          select: { status: true, act: { select: { status: true } } },
         });
-        if (!currentDefect || overdueNoticeSuppressed(currentDefect.status)) {
+        if (
+          !currentDefect ||
+          overdueNoticeSuppressed(currentDefect.status) ||
+          currentDefect.act.status === 'CANCELLED'
+        ) {
           await this.markProcessed(claimed.id);
           return { deliveryIds: [] };
         }

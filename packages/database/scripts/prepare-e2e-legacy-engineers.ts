@@ -19,7 +19,18 @@ const envFile = existsSync(resolve(repoRoot, '.env'))
   : resolve(repoRoot, '.env.example');
 loadDotenv({ path: envFile, override: false });
 
-const KEEP_UNMATCHED = new Set(['Лазарчик Е.В.', 'Минтюк К.А.', 'Головач О.В.', 'Тихомиров А.О.']);
+const DEFAULT_KEEP_UNMATCHED = ['Лазарчик Е.В.', 'Минтюк К.А.', 'Головач О.В.', 'Тихомиров А.О.'];
+
+function keepUnmatchedNames(): Set<string> {
+  const override = process.env.E2E_KEEP_UNMATCHED?.trim();
+  const names = override
+    ? override
+        .split('|')
+        .map((item) => item.trim())
+        .filter((item) => item.length > 0)
+    : DEFAULT_KEEP_UNMATCHED;
+  return new Set(names);
+}
 
 const GIVEN_BY_INITIAL: Record<string, string> = {
   а: 'Александр',
@@ -132,7 +143,7 @@ async function main(): Promise<void> {
     let created = 0;
     let skipped = 0;
     for (const sourceName of uniqueSourceNames(workbook)) {
-      if (KEEP_UNMATCHED.has(sourceName)) {
+      if (keepUnmatchedNames().has(sourceName)) {
         skipped += 1;
         continue;
       }
@@ -165,7 +176,7 @@ async function main(): Promise<void> {
       created += 1;
     }
     process.stdout.write(
-      `${JSON.stringify({ created, skipped, objectsCreated, keepUnmatched: [...KEEP_UNMATCHED] })}\n`,
+      `${JSON.stringify({ created, skipped, objectsCreated, keepUnmatched: [...keepUnmatchedNames()] })}\n`,
     );
   } finally {
     await prisma.$disconnect();

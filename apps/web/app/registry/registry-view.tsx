@@ -51,6 +51,7 @@ export function RegistryView({ user }: { user: SafeUserProfile }) {
     }
   }, [params]);
   const [searchDraft, setSearchDraft] = useState(query.search ?? '');
+  const [locationDraft, setLocationDraft] = useState(query.location ?? '');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [expandBC, setExpandBC] = useState(false);
   const [isMobile, setIsMobile] = useState(false);
@@ -60,6 +61,10 @@ export function RegistryView({ user }: { user: SafeUserProfile }) {
   useEffect(() => {
     setSearchDraft(query.search ?? '');
   }, [query.search]);
+
+  useEffect(() => {
+    setLocationDraft(query.location ?? '');
+  }, [query.location]);
 
   useEffect(() => {
     setExpandBC(readExpandBC());
@@ -95,13 +100,38 @@ export function RegistryView({ user }: { user: SafeUserProfile }) {
     return () => window.clearTimeout(handle);
   }, [searchDraft, router]);
 
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      const current = queryRef.current;
+      const trimmed = locationDraft.trim();
+      const applied = current.location ?? '';
+      if (trimmed === applied) {
+        return;
+      }
+      const navigation = registryNavigation({
+        current,
+        next: {
+          ...current,
+          page: 1,
+          location: trimmed.length > 0 ? trimmed : null,
+        },
+        mode: 'replace',
+      });
+      if (!navigation) {
+        return;
+      }
+      router.replace(navigation.href, { scroll: false });
+    }, 350);
+    return () => window.clearTimeout(handle);
+  }, [locationDraft, router]);
+
   const listQuery = useQuery({
     queryKey: queryKeys.registry.defects(query),
-    queryFn: () => fetchRegistryList(query),
+    queryFn: ({ signal }) => fetchRegistryList(query, signal),
   });
   const summaryQuery = useQuery({
     queryKey: queryKeys.registry.summary(query),
-    queryFn: () => fetchRegistrySummary(query),
+    queryFn: ({ signal }) => fetchRegistrySummary(query, signal),
   });
   const optionsQuery = useQuery({
     queryKey: queryKeys.registry.filterOptions,
@@ -228,9 +258,12 @@ export function RegistryView({ user }: { user: SafeUserProfile }) {
           const trimmed = searchDraft.trim();
           pushQuery({ ...query, page: 1, search: trimmed.length >= 2 ? trimmed : null });
         }}
+        locationDraft={locationDraft}
+        onLocationDraft={setLocationDraft}
         onChange={pushQuery}
         onReset={() => {
           setSearchDraft('');
+          setLocationDraft('');
           pushQuery(parseRegistryListQuery({}));
         }}
         sheetOpen={filtersOpen}
@@ -245,7 +278,21 @@ export function RegistryView({ user }: { user: SafeUserProfile }) {
       ) : null}
       {!listQuery.isError && listQuery.isLoading ? <TableSkeleton /> : null}
       {!listQuery.isError && !listQuery.isLoading && rows.length === 0 ? (
-        <EmptyState title="Нет строк" description="По текущим условиям нет доступных дефектов." />
+        <EmptyState
+          title={query.location ? 'Помещение не найдено' : 'Нет строк'}
+          description={
+            query.location
+              ? 'Нет доступных дефектов с таким номером или наименованием помещения.'
+              : 'По текущим условиям нет доступных дефектов.'
+          }
+          action={
+            query.location ? (
+              <Button type="button" variant="outline" onClick={() => setLocationDraft('')}>
+                Очистить помещение
+              </Button>
+            ) : undefined
+          }
+        />
       ) : null}
       {!listQuery.isError && !listQuery.isLoading && rows.length > 0 ? (
         <>

@@ -71,7 +71,11 @@ export function ActOperations({
   const startingRef = useRef(false);
   const [starting, setStarting] = useState(false);
 
-  async function run(path: string, method: 'POST' | 'PATCH' | 'PUT', body: unknown) {
+  async function run(
+    path: string,
+    method: 'POST' | 'PATCH' | 'PUT',
+    body: unknown,
+  ): Promise<boolean> {
     try {
       const saved = await commandFetch<{ actStatus?: string }>(path, {
         method,
@@ -87,19 +91,21 @@ export function ActOperations({
           ? queryClient.invalidateQueries({ queryKey: queryKeys.defectItem(item.id) })
           : Promise.resolve(),
       ]);
+      return true;
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && error.code === 'STALE_WRITE') {
         setConflict(true);
-        return;
+        return false;
       }
       toast.error(error instanceof ApiError ? error.message : 'Ошибка');
+      return false;
     }
   }
 
   async function refresh() {
     setConflict(false);
-    await queryClient.invalidateQueries({ queryKey: queryKeys.act(act.id) });
-    await queryClient.invalidateQueries({ queryKey: historyKey(act.id) });
+    await queryClient.refetchQueries({ queryKey: queryKeys.act(act.id) });
+    await queryClient.refetchQueries({ queryKey: historyKey(act.id) });
   }
 
   if (item && !act.viewerMayMutateAct) {
@@ -238,7 +244,8 @@ export function ActOperations({
       {hasCapability(user.role, 'SUBMIT_DEFECT_FOR_INSPECTION') &&
       item.status === 'IN_PROGRESS' &&
       item.liableOrganizations.length > 0 &&
-      act.status !== 'NEW' ? (
+      act.status !== 'NEW' &&
+      act.status !== 'CANCELLED' ? (
         <ReasonAction
           label="Передать на проверку"
           title="Передать дефект на проверку"
@@ -253,7 +260,9 @@ export function ActOperations({
           }
         />
       ) : null}
-      {hasCapability(user.role, 'ACCEPT_DEFECT_REPAIR') && item.status === 'PENDING_INSPECTION' ? (
+      {hasCapability(user.role, 'ACCEPT_DEFECT_REPAIR') &&
+      item.status === 'PENDING_INSPECTION' &&
+      act.status !== 'CANCELLED' ? (
         <Button
           type="button"
           onClick={() =>
@@ -265,7 +274,9 @@ export function ActOperations({
           Принять устранение
         </Button>
       ) : null}
-      {hasCapability(user.role, 'REJECT_DEFECT_REPAIR') && item.status === 'PENDING_INSPECTION' ? (
+      {hasCapability(user.role, 'REJECT_DEFECT_REPAIR') &&
+      item.status === 'PENDING_INSPECTION' &&
+      act.status !== 'CANCELLED' ? (
         <ReasonAction
           label="Вернуть на доработку"
           title="Вернуть устранение на доработку"
@@ -283,7 +294,8 @@ export function ActOperations({
       {hasCapability(user.role, 'COMPLETE_DEFECT') &&
       item.status === 'IN_PROGRESS' &&
       item.liableOrganizations.length === 0 &&
-      act.status !== 'NEW' ? (
+      act.status !== 'NEW' &&
+      act.status !== 'CANCELLED' ? (
         <Button
           type="button"
           onClick={() =>
@@ -293,7 +305,9 @@ export function ActOperations({
           Завершить дефект
         </Button>
       ) : null}
-      {hasCapability(user.role, 'REOPEN_DEFECT') && item.status === 'COMPLETED' ? (
+      {hasCapability(user.role, 'REOPEN_DEFECT') &&
+      item.status === 'COMPLETED' &&
+      act.status !== 'CANCELLED' ? (
         <ReopenDialog
           onConfirm={(reason) =>
             void run(`/api/defects/${item.id}/reopen`, 'POST', {
@@ -334,16 +348,31 @@ function HeaderEditor({
   onSave,
 }: {
   act: ActDetailResponse;
-  onSave: (body: unknown) => void;
+  onSave: (body: unknown) => Promise<boolean>;
 }) {
   const [open, setOpen] = useState(false);
   const [issuedOn, setIssuedOn] = useState(act.issuedOn ?? '');
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!open) {
+      setIssuedOn(act.issuedOn ?? '');
+    }
+  }, [act.issuedOn, act.version, open]);
+
   return (
     <>
       <Button type="button" variant="outline" onClick={() => setOpen(true)}>
         Изменить данные акта
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!pending) {
+            setOpen(next);
+          }
+        }}
+      >
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Данные акта</DialogTitle>
@@ -352,13 +381,20 @@ function HeaderEditor({
             className="grid gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              onSave({
+              if (pending) {
+                return;
+              }
+              setPending(true);
+              void onSave({
                 expectedVersion: act.version,
-                objectId: act.objectId,
-                customerOrganizationId: act.customerOrganizationId,
-                issuedOn,
-              });
-              setOpen(false);
+                issuedOn: issuedOn.trim() === '' ? null : issuedOn,
+              })
+                .then((saved) => {
+                  if (saved) {
+                    setOpen(false);
+                  }
+                })
+                .finally(() => setPending(false));
             }}
           >
             <div className="grid gap-1.5">
@@ -374,7 +410,9 @@ function HeaderEditor({
               Статус акта, автор и время взятия в работу не изменяются.
             </p>
             <DialogFooter>
-              <Button type="submit">Сохранить</Button>
+              <Button type="submit" disabled={pending}>
+                Сохранить
+              </Button>
             </DialogFooter>
           </form>
         </DialogContent>
@@ -1276,7 +1314,7 @@ export function ActHistory({ actId }: { actId: string }) {
   );
 }
 
-function CancelActButton({ onSave }: { onSave: (reason: string) => Promise<void> }) {
+function CancelActButton({ onSave }: { onSave: (reason: string) => Promise<boolean> }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState('');
   const [pending, setPending] = useState(false);
@@ -1301,11 +1339,18 @@ function CancelActButton({ onSave }: { onSave: (reason: string) => Promise<void>
             type="button"
             disabled={pending || reason.trim().length === 0}
             onClick={() => {
+              if (pending) {
+                return;
+              }
               setPending(true);
-              void onSave(reason.trim()).finally(() => {
-                setPending(false);
-                setOpen(false);
-              });
+              void onSave(reason.trim())
+                .then((saved) => {
+                  if (saved) {
+                    setReason('');
+                    setOpen(false);
+                  }
+                })
+                .finally(() => setPending(false));
             }}
           >
             Аннулировать

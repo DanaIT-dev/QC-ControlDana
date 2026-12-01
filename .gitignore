@@ -41,6 +41,9 @@ Thumbs.db
 !.vscode/settings.json
 *.swp
 
+# Customer spreadsheets stay outside Git.
+*.xlsx
+
 # Temporary
 tmp/
 artifacts/supply-chain/

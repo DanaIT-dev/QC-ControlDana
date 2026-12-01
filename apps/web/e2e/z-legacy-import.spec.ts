@@ -1,8 +1,16 @@
+/**
+ * Historical source acceptance. This file is the Playwright project `historical`.
+ * It is not part of `pnpm test:e2e`. A missing or different workbook fails the run;
+ * it is not skipped and it is not replaced by the synthetic workbook.
+ */
 import { expect, test, type ConsoleMessage, type Page } from '@playwright/test';
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { KNOWN_LEGACY_REGISTRY_SHA256 } from '@sgr-registry/domain';
+import {
+  assertLegacyActsWorkbookSha256,
+  resolveLegacyActsWorkbook,
+} from './legacy-workbook-location';
 import { clickAdminNavItem, openMobileMenu } from './nav';
 
 const DEMO_PASSWORD = 'Dana-SGR-Demo-2026!';
@@ -10,8 +18,7 @@ const ACCOUNTS = {
   admin: 'alexey.viktorov@example.sgr.local',
   superAdmin: 'super.admin@example.sgr.local',
 };
-const SOURCE_XLSX =
-  process.env.LEGACY_ACTS_XLSX ?? '/Users/bolutenko_p/Desktop/Реестры СГР (1) 2 2.xlsx';
+let sourceXlsx = '';
 const VIEWPORTS = [
   { width: 1440, height: 900 },
   { width: 768, height: 1024 },
@@ -123,7 +130,8 @@ test.describe('legacy imported acts', () => {
   test.describe.configure({ mode: 'serial', timeout: 300_000 });
   test.beforeAll(() => {
     test.setTimeout(300_000);
-    expect(existsSync(SOURCE_XLSX), `Excel is required at ${SOURCE_XLSX}`).toBe(true);
+    sourceXlsx = resolveLegacyActsWorkbook(resolve(__dirname, '../../..'));
+    assertLegacyActsWorkbookSha256(sourceXlsx);
     const confirm =
       process.env.E2E_DATABASE_URL?.includes('sgr_registry_e2e') ||
       process.env.MIGRATION_DATABASE_URL?.includes('sgr_registry_e2e')
@@ -131,7 +139,7 @@ test.describe('legacy imported acts', () => {
         : '';
     expect(confirm).toBe('sgr_registry_e2e');
     const prepared = runDatabaseScript(
-      ['exec', 'tsx', 'scripts/prepare-e2e-legacy-engineers.ts', SOURCE_XLSX],
+      ['exec', 'tsx', 'scripts/prepare-e2e-legacy-engineers.ts', sourceXlsx],
       'prepare e2e engineers',
     );
     expect(prepared).toContain('"created"');
@@ -139,7 +147,7 @@ test.describe('legacy imported acts', () => {
       [
         'acts:import',
         '--',
-        `--file=${SOURCE_XLSX}`,
+        `--file=${sourceXlsx}`,
         '--apply',
         `--confirm-database=${confirm}`,
         `--expect-sha256=${KNOWN_LEGACY_REGISTRY_SHA256}`,

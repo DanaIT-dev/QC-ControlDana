@@ -93,7 +93,9 @@ test.describe('unset act status and informational deadline', () => {
     await page.getByRole('option', { name: /Северный парк/ }).click();
     await page.getByRole('combobox', { name: 'Заказчик', exact: true }).click();
     await page.getByRole('option').first().click();
-    await page.getByLabel('Помещение').fill(`Срок до старта ${Date.now()}`);
+    await page
+      .getByRole('textbox', { name: 'Помещение', exact: true })
+      .fill(`Срок до старта ${Date.now()}`);
     await page.getByLabel('Описание').fill('Информационный срок');
     await page.getByRole('combobox', { name: 'Вид дефекта', exact: true }).click();
     await page.getByRole('option').first().click();

@@ -4,6 +4,10 @@
 
 Development-цель — `sgr_registry`. Production-импорт запрещён. Playwright использует только `sgr_registry_e2e`.
 
+Обязательный regression `pnpm test:e2e` импортирует воспроизводимую синтетическую книгу. Она не заменяет исторический реестр и не содержит 169 актов или 172 дефекта. Ожидаемые количества заданы в `packages/database/src/synthetic-legacy-acts.ts`.
+
+Историческая приёмка — отдельная команда `pnpm test:e2e:historical`. Она требует файл с SHA-256 `4e85fa1607c275caa1211c7b6062c75e78eaaafd7858f1586ee6842b9f935b47` через `LEGACY_ACTS_XLSX` или `testdata/legacy-acts-registry.xlsx` / `fixtures/legacy-acts-registry.xlsx`. Без этого файла команда завершается ошибкой до миграций. Отсутствие запуска не является успешным результатом. Синтетическая книга не подставляется вместо исторического исходника.
+
 ## Онтологические инварианты
 
 ```text

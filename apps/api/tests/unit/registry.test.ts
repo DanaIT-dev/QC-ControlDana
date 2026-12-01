@@ -3,6 +3,8 @@ import { RegistryAccessScope } from '../../src/registry/registry-access-scope';
 import {
   deadlineStateWhere,
   emptyActListWhere,
+  LOCATION_MATCH_NONE,
+  registryListWhere,
   registryOrderBy,
 } from '../../src/registry/registry-query-builder';
 import { parseRegistryListQuery, shapeProposals, shapeSummary } from '@sgr-registry/domain';
@@ -58,6 +60,37 @@ describe('registry query builder', () => {
     expect(
       emptyActListWhere(scope, parseRegistryListQuery({ deadlineState: 'OVERDUE' })),
     ).toBeNull();
+    expect(emptyActListWhere(scope, parseRegistryListQuery({ location: '224' }))).toBeNull();
+  });
+
+  it('limits a room search to the matched defect ids before pagination', () => {
+    const scope = new RegistryAccessScope({
+      id: '11111111-1111-4111-8111-111111111111',
+      role: 'ADMIN',
+    });
+    const matched = '22222222-2222-4222-8222-222222222222';
+    const where = registryListWhere(
+      scope,
+      parseRegistryListQuery({
+        location: '224',
+        objectIds: '11111111-1111-4111-8111-111111111111',
+      }),
+      '2026-12-01',
+      3,
+      [],
+      [matched],
+    );
+    expect(JSON.stringify(where)).toContain(matched);
+    expect(JSON.stringify(where)).toContain('11111111-1111-4111-8111-111111111111');
+    const none = registryListWhere(
+      scope,
+      parseRegistryListQuery({ location: '224' }),
+      '2026-12-01',
+      3,
+      [],
+      [],
+    );
+    expect(JSON.stringify(none)).toContain(LOCATION_MATCH_NONE);
   });
 
   it('encodes overdue-on-the-due-date in the database predicate', () => {
