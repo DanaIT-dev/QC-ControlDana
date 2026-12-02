@@ -39,6 +39,7 @@ const envFile = existsSync(resolve(repoRoot, '.env'))
 loadDotenv({ path: envFile, override: false });
 
 type DevelopmentSnapshot = {
+  schemaPresent: string;
   usersCount: string;
   actsCount: string;
   objectsCount: string;
@@ -89,6 +90,24 @@ async function pgSnapshot(
     max: 1,
   });
   try {
+    const ready = await pool.query<{ ready: boolean }>(
+      `SELECT to_regclass('public.users') IS NOT NULL AS ready`,
+    );
+    if (!ready.rows[0]?.ready) {
+      return {
+        schemaPresent: 'absent',
+        usersCount: 'absent',
+        actsCount: 'absent',
+        objectsCount: 'absent',
+        orgsCount: 'absent',
+        defectTypesCount: 'absent',
+        auditCount: 'absent',
+        usersChecksum: 'absent',
+        superEmail: 'absent',
+        superStatus: 'absent',
+        superUpdated: 'absent',
+      };
+    }
     const result = await pool.query<{
       users_count: string;
       acts_count: string;
@@ -118,6 +137,7 @@ async function pgSnapshot(
       throw new Error('Development snapshot query returned no rows');
     }
     return {
+      schemaPresent: 'present',
       usersCount: row.users_count,
       actsCount: row.acts_count,
       objectsCount: row.objects_count,
@@ -256,6 +276,7 @@ function freeE2ePorts(): void {
 
 function assertSnapshotsEqual(before: DevelopmentSnapshot, after: DevelopmentSnapshot): void {
   const fields: Array<keyof DevelopmentSnapshot> = [
+    'schemaPresent',
     'usersCount',
     'actsCount',
     'objectsCount',
