@@ -38,7 +38,7 @@ describe('CalendarDateField', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Календарь: Дата приёмки в эксплуатацию' }));
 
     expect(screen.getByText('Март 2024')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: '15', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: /^15$/ }));
     expect(onChange).toHaveBeenCalledWith('2024-03-15');
     expect(screen.getByLabelText('Дата приёмки в эксплуатацию')).toHaveValue('15.03.2024');
   });
