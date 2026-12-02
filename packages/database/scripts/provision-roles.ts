@@ -45,7 +45,7 @@ async function waitForAdmin(pool: Pool): Promise<void> {
       last = error;
       const message = error instanceof Error ? error.message : '';
       if (
-        !/ECONNREFUSED|EAI_AGAIN|Connection terminated|the database system is starting up|57P03/i.test(
+        !/ECONNREFUSED|ECONNRESET|EAI_AGAIN|Connection terminated|the database system is starting up|57P03/i.test(
           message,
         )
       ) {
