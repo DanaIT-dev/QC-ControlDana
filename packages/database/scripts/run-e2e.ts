@@ -556,6 +556,31 @@ function withoutAnsi(value: string): string {
   return result;
 }
 
+function collectPlaywrightFlaky(suite: PlaywrightSuite, file: string, out: string[]): void {
+  const currentFile = suite.file || file;
+  for (const spec of suite.specs ?? []) {
+    const flaky = (spec.tests ?? []).filter((test) => test.status === 'flaky');
+    if (flaky.length === 0) {
+      continue;
+    }
+    const failed = flaky
+      .flatMap((test) => test.results ?? [])
+      .find((result) => result.status === 'failed' || result.status === 'timedOut');
+    const message = withoutAnsi(
+      (failed?.error?.message ?? 'failed once and passed on retry')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .slice(0, 4)
+        .join(' | '),
+    ).slice(0, 500);
+    out.push(`${currentFile} › ${spec.title ?? 'spec'}: ${message}`);
+  }
+  for (const child of suite.suites ?? []) {
+    collectPlaywrightFlaky(child, currentFile, out);
+  }
+}
+
 function collectPlaywrightFailures(suite: PlaywrightSuite, file: string, out: string[]): void {
   const currentFile = suite.file || file;
   for (const spec of suite.specs ?? []) {
@@ -606,6 +631,7 @@ function publishPlaywrightResult(status: number): void {
     return;
   }
   const failures: string[] = [];
+  const flaky: string[] = [];
   for (const error of report.errors ?? []) {
     if (error.message) {
       failures.push(error.message.split('\n')[0]?.slice(0, 300) ?? 'error');
@@ -613,15 +639,29 @@ function publishPlaywrightResult(status: number): void {
   }
   for (const suite of report.suites ?? []) {
     collectPlaywrightFailures(suite, suite.file ?? '', failures);
+    collectPlaywrightFlaky(suite, suite.file ?? '', flaky);
   }
   const stats = report.stats ?? {};
   const summary = `Playwright exited ${status}; expected ${stats.expected ?? 0}, unexpected ${stats.unexpected ?? 0}, flaky ${stats.flaky ?? 0}, skipped ${stats.skipped ?? 0}`;
   console.error(summary);
-  const lines = [summary, ...failures.slice(0, 20)];
+  for (const line of flaky) {
+    console.error(`flaky: ${line}`);
+  }
+  const lines = [
+    summary,
+    ...failures.slice(0, 20),
+    ...flaky.slice(0, 8).map((line) => `flaky: ${line}`),
+  ];
   const failed = status !== 0 || (stats.unexpected ?? 0) > 0 || failures.length > 0;
   if (process.env.GITHUB_ACTIONS === 'true' && failed) {
     for (const line of lines) {
-      console.error(`::error::${line.split('\r').join(' ')}`);
+      const annotation = line.startsWith('flaky: ') ? 'warning' : 'error';
+      console.error(`::${annotation}::${line.split('\r').join(' ')}`);
+    }
+  }
+  if (process.env.GITHUB_ACTIONS === 'true' && !failed) {
+    for (const line of flaky.slice(0, 8)) {
+      console.error(`::warning::flaky: ${line.split('\r').join(' ')}`);
     }
   }
   const summaryFile = process.env.GITHUB_STEP_SUMMARY;

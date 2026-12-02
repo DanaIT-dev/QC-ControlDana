@@ -478,6 +478,7 @@ test.describe('objects directory', () => {
     await page.getByRole('button', { name: 'Календарь: Дата приёмки в эксплуатацию' }).click();
     const calendar = page.locator('[data-calendar-popover]');
     await expect(calendar).toBeVisible();
+    await expect(calendar.getByText('Март 2024')).toBeVisible();
     const day = calendar.getByRole('button', { name: '15', exact: true });
     await expect(day).toBeVisible();
     const dayBox = await day.boundingBox();
@@ -494,8 +495,11 @@ test.describe('objects directory', () => {
     await page.getByRole('button', { name: 'Сохранить' }).click();
     await expect(page.getByText('Объект сохранён')).toBeVisible();
     await page.reload();
-    await expect(page.getByText('15.03.2024').filter({ visible: true })).toBeVisible();
-    await expect(page.getByText('15.03.2029').filter({ visible: true })).toBeVisible();
+    await page.getByLabel('Поиск по объектам').fill(name);
+    const savedRow = page.locator('tbody tr').filter({ hasText: name });
+    await expect(savedRow).toHaveCount(1);
+    await expect(savedRow.getByText('15.03.2024')).toBeVisible();
+    await expect(savedRow.getByText('15.03.2029')).toBeVisible();
 
     await createdRow.getByRole('button', { name: 'Редактировать' }).click();
     const clearDialog = page.getByRole('dialog', { name: 'Редактировать объект' });
@@ -508,9 +512,12 @@ test.describe('objects directory', () => {
     await page.getByRole('button', { name: 'Сохранить' }).click();
     await expect(page.getByText('Объект сохранён')).toBeVisible();
     await page.reload();
-    await expect(page.getByText('20.04.2024').filter({ visible: true })).toBeVisible();
-    await expect(page.getByText('15.03.2029')).toHaveCount(0);
-    await expect(page.getByText(address).filter({ visible: true })).toBeVisible();
+    await page.getByLabel('Поиск по объектам').fill(name);
+    const clearedRow = page.locator('tbody tr').filter({ hasText: name });
+    await expect(clearedRow).toHaveCount(1);
+    await expect(clearedRow.getByText('20.04.2024')).toBeVisible();
+    await expect(clearedRow.getByText('15.03.2029')).toHaveCount(0);
+    await expect(clearedRow.getByText(address)).toBeVisible();
 
     await page.goto('/objects?pageSize=50');
     await expect(page.locator('tbody tr').nth(15)).toBeVisible();

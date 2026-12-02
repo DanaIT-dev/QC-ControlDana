@@ -1,7 +1,7 @@
 'use client';
 
 import { CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -36,6 +36,7 @@ export function CalendarDateField({
 }) {
   const [text, setText] = useState(() => formatDisplayDate(value));
   const [committed, setCommitted] = useState(value);
+  const inputRef = useRef<HTMLInputElement>(null);
   const [invalid, setInvalid] = useState(false);
   const [open, setOpen] = useState(false);
   const initial = value || todayIso();
@@ -94,7 +95,8 @@ export function CalendarDateField({
               reportInvalid(false);
             }
           }}
-          onBlur={() => commit(text)}
+          ref={inputRef}
+          onBlur={(event) => commit(event.currentTarget.value)}
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               commit(text);
@@ -105,7 +107,14 @@ export function CalendarDateField({
           open={open}
           onOpenChange={(next) => {
             if (next) {
-              setCursor(monthCursor(value || todayIso()));
+              const raw = inputRef.current?.value ?? text;
+              const parsed = parseDisplayDate(raw);
+              if (parsed.ok && parsed.value) {
+                commit(raw);
+                setCursor(monthCursor(parsed.value));
+              } else {
+                setCursor(monthCursor(value || todayIso()));
+              }
             }
             setOpen(next);
           }}
