@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { config as loadDotenv } from 'dotenv';
@@ -528,6 +528,87 @@ async function assertE2eRecipients(migrationUrl: string): Promise<void> {
   }
 }
 
+type PlaywrightSuite = {
+  title?: string;
+  file?: string;
+  specs?: Array<{
+    title?: string;
+    ok?: boolean;
+    tests?: Array<{
+      status?: string;
+      results?: Array<{ status?: string; error?: { message?: string } }>;
+    }>;
+  }>;
+  suites?: PlaywrightSuite[];
+};
+
+function collectPlaywrightFailures(suite: PlaywrightSuite, file: string, out: string[]): void {
+  const currentFile = suite.file || file;
+  for (const spec of suite.specs ?? []) {
+    if (spec.ok !== false) {
+      continue;
+    }
+    const failed = spec.tests
+      ?.flatMap((test) => test.results ?? [])
+      .find((result) => result.status === 'failed' || result.status === 'timedOut');
+    const message = (failed?.error?.message ?? 'failed').split('\n')[0]?.slice(0, 300) ?? 'failed';
+    out.push(`${currentFile} › ${spec.title ?? 'spec'}: ${message}`);
+  }
+  for (const child of suite.suites ?? []) {
+    collectPlaywrightFailures(child, currentFile, out);
+  }
+}
+
+function publishPlaywrightResult(status: number): void {
+  const reportPath = resolve(repoRoot, 'test-results/e2e/results.json');
+  if (!existsSync(reportPath)) {
+    const line = `Playwright exited ${status} without test-results/e2e/results.json`;
+    console.error(line);
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.error(`::error::${line}`);
+    }
+    return;
+  }
+  let report: {
+    errors?: Array<{ message?: string }>;
+    suites?: PlaywrightSuite[];
+    stats?: { expected?: number; unexpected?: number; flaky?: number; skipped?: number };
+  };
+  try {
+    report = JSON.parse(readFileSync(reportPath, 'utf8')) as typeof report;
+  } catch {
+    const line = `Playwright exited ${status} and the JSON report could not be read`;
+    console.error(line);
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      console.error(`::error::${line}`);
+    }
+    return;
+  }
+  const failures: string[] = [];
+  for (const error of report.errors ?? []) {
+    if (error.message) {
+      failures.push(error.message.split('\n')[0]?.slice(0, 300) ?? 'error');
+    }
+  }
+  for (const suite of report.suites ?? []) {
+    collectPlaywrightFailures(suite, suite.file ?? '', failures);
+  }
+  const stats = report.stats ?? {};
+  const summary = `Playwright exited ${status}; expected ${stats.expected ?? 0}, unexpected ${stats.unexpected ?? 0}, flaky ${stats.flaky ?? 0}, skipped ${stats.skipped ?? 0}`;
+  console.error(summary);
+  const lines = [summary, ...failures.slice(0, 20)];
+  const failed = status !== 0 || (stats.unexpected ?? 0) > 0 || failures.length > 0;
+  if (process.env.GITHUB_ACTIONS === 'true' && failed) {
+    for (const line of lines) {
+      console.error(`::error::${line.split('\r').join(' ')}`);
+    }
+  }
+  const summaryFile = process.env.GITHUB_STEP_SUMMARY;
+  if (summaryFile) {
+    appendFileSync(summaryFile, `${lines.map((line) => `- ${line}`).join('\n')}\n`);
+  }
+}
+
 function playwrightArgs(args: string[], historical: boolean): string[] {
   if (args.length > 0) {
     return args;
@@ -601,6 +682,7 @@ async function main(): Promise<void> {
       },
     );
     playwrightStatus = playwright.status ?? 1;
+    publishPlaywrightResult(playwrightStatus);
     try {
       await assertE2eSuperAdmin(required(process.env, 'MIGRATION_DATABASE_URL'));
       const after = await captureDevelopmentSnapshot(original);
@@ -621,6 +703,9 @@ async function main(): Promise<void> {
       const isolationMessage =
         isolationError instanceof Error ? isolationError.message : 'development isolation failed';
       console.error(isolationMessage);
+      if (process.env.GITHUB_ACTIONS === 'true') {
+        console.error(`::error::${isolationMessage}`);
+      }
     }
     process.exit(playwrightStatus ?? 1);
   }
