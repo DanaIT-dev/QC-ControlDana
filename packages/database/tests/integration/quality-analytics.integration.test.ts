@@ -575,6 +575,8 @@ describe('quality analytics invariants', () => {
       await owner.$executeRawUnsafe('VACUUM (ANALYZE) public.acts');
       await owner.$executeRawUnsafe('VACUUM (ANALYZE) public.defect_inspection_attempts');
       await owner.$executeRawUnsafe('VACUUM (ANALYZE) public.defect_financial_impacts');
+      await owner.$executeRawUnsafe('VACUUM (ANALYZE) public.defect_item_engineers');
+      await owner.$executeRawUnsafe('VACUUM (ANALYZE) public.defect_item_liable_organizations');
       await owner.$executeRawUnsafe('VACUUM (ANALYZE) public.analytics_insight_defects');
       const plan = await owner.$queryRaw<Array<{ 'QUERY PLAN': string }>>`
         EXPLAIN (ANALYZE, FORMAT TEXT)
@@ -884,7 +886,10 @@ describe('quality analytics invariants', () => {
           2,
         ),
       );
-      expect(measured.coldMs).toBeLessThan(8000);
+      expect(
+        measured.coldMs,
+        `cold phases ${JSON.stringify(measured.phaseRuns[0] ?? {})}`,
+      ).toBeLessThan(8000);
       expect(measured.overviewMs).toBeLessThan(8000);
       expect(measured.overviewP95Ms).toBeLessThan(8000);
       for (const elapsed of measured.warmMs) {

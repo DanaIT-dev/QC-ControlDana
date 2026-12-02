@@ -600,7 +600,7 @@ export function overviewBundleSql(input: {
                  sum(impact."amountByn")::text AS amount,
                  sum(impact."amountByn") AS sort_amount
           FROM scoped_impacts impact
-          JOIN public.defect_item_liable_organizations link ON link."defectItemId" = impact."defectItemId"
+          JOIN liable_orgs link ON link."defectItemId" = impact."defectItemId"
           JOIN public.organizations org ON org.id = link."organizationId"
           WHERE impact.status::text = 'CONFIRMED'
             AND impact."amountType"::text = 'ACTUAL_COST'
@@ -673,15 +673,19 @@ export function overviewBundleSql(input: {
       FROM public.defect_financial_impacts impact
       JOIN filtered fd ON fd.id = impact."defectItemId"
     ),
-    engineer_ids AS (
+    engineer_ids AS MATERIALIZED (
       SELECT DISTINCT engineer."defectItemId" AS id
       FROM public.defect_item_engineers engineer
       JOIN filtered fd ON fd.id = engineer."defectItemId"
     ),
-    liable_ids AS (
-      SELECT DISTINCT link."defectItemId" AS id
+    liable_orgs AS MATERIALIZED (
+      SELECT link."defectItemId", link."organizationId"
       FROM public.defect_item_liable_organizations link
       JOIN filtered fd ON fd.id = link."defectItemId"
+    ),
+    liable_ids AS MATERIALIZED (
+      SELECT DISTINCT link."defectItemId" AS id
+      FROM liable_orgs link
     ),
     money AS (
       SELECT impact."defectItemId" AS id,
