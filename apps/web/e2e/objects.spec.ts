@@ -236,15 +236,35 @@ test.describe('objects directory', () => {
     await expect(page.getByText('Смена временного пароля')).toBeVisible();
     const currentPassword = page.getByLabel('Текущий пароль');
     const newPassword = page.getByLabel('Новый пароль');
+    await expect(page.getByText('Пароль пока не соответствует политике')).toBeVisible();
+    const revealNewPassword = page.getByRole('button', { name: 'Показать новый ввод' });
+    await expect(async () => {
+      await revealNewPassword.click();
+      await expect(newPassword).toHaveAttribute('type', 'text', { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await expect(async () => {
       await newPassword.fill(DEMO_PASSWORD);
       await currentPassword.fill(tempPassword);
       await expect(newPassword).toHaveValue(DEMO_PASSWORD, { timeout: 1_000 });
       await expect(currentPassword).toHaveValue(tempPassword, { timeout: 1_000 });
-      await expect(page.getByText('Требования выполнены')).toBeVisible({ timeout: 1_000 });
     }).toPass({ timeout: 15_000 });
+    await expect(page.getByText('Требования выполнены')).toBeVisible();
+    await newPassword.fill('short');
+    await expect(page.getByText('Пароль пока не соответствует политике')).toBeVisible();
+    await newPassword.fill(DEMO_PASSWORD);
+    await expect(page.getByText('Требования выполнены')).toBeVisible();
     await page.getByRole('button', { name: 'Сменить пароль' }).click();
     await expect(page).toHaveURL(/\/complete-profile/);
+    const origin = new URL(page.url()).origin;
+    const rejectedContext = await browser.newContext();
+    const rejected = await rejectedContext.newPage();
+    await rejected.goto(`${origin}/login`);
+    await rejected.getByLabel('Электронная почта').fill(email);
+    await rejected.getByLabel('Пароль', { exact: true }).fill(tempPassword);
+    await rejected.getByRole('button', { name: 'Войти' }).click();
+    await expect(rejected.locator('.form-error')).toHaveText('Неверный логин или пароль');
+    await expect(rejected).toHaveURL(/\/login/);
+    await rejectedContext.close();
     const phone = page.getByLabel('Номер телефона');
     const birthDate = page.getByLabel('Дата рождения');
     await expect(async () => {
