@@ -599,13 +599,12 @@ export function overviewBundleSql(input: {
           SELECT org.id::text AS id, org."officialName" AS name,
                  sum(impact."amountByn")::text AS amount,
                  sum(impact."amountByn") AS sort_amount
-          FROM filtered fd
-          JOIN public.defect_financial_impacts impact ON impact."defectItemId" = fd.id
-            AND impact.status::text = 'CONFIRMED'
+          FROM scoped_impacts impact
+          JOIN public.defect_item_liable_organizations link ON link."defectItemId" = impact."defectItemId"
+          JOIN public.organizations org ON org.id = link."organizationId"
+          WHERE impact.status::text = 'CONFIRMED'
             AND impact."amountType"::text = 'ACTUAL_COST'
             AND impact."payerType"::text = 'COMPANY'
-          JOIN public.defect_item_liable_organizations link ON link."defectItemId" = fd.id
-          JOIN public.organizations org ON org.id = link."organizationId"
           GROUP BY org.id, org."officialName"
           ORDER BY sum(impact."amountByn") DESC, org.id ASC
           LIMIT 5
@@ -645,7 +644,7 @@ export function overviewBundleSql(input: {
       FROM analytics_scope_defects fd
       LEFT JOIN public.defect_types dt ON dt.id = fd."defectTypeId"
     ),
-    attempt_flags AS (
+    attempt_flags AS MATERIALIZED (
       SELECT attempt."defectItemId" AS id,
              count(*)::int AS attempt_count,
              count(*) FILTER (WHERE attempt.status::text = 'REJECTED')::int AS rejections,
@@ -661,6 +660,18 @@ export function overviewBundleSql(input: {
       FROM public.defect_inspection_attempts attempt
       JOIN filtered fd ON fd.id = attempt."defectItemId"
       GROUP BY attempt."defectItemId"
+    ),
+    scoped_impacts AS MATERIALIZED (
+      SELECT impact."defectItemId",
+             impact.id,
+             impact."amountByn",
+             impact.status,
+             impact."amountType",
+             impact."payerType",
+             impact."occurredAt",
+             fd.status AS defect_status
+      FROM public.defect_financial_impacts impact
+      JOIN filtered fd ON fd.id = impact."defectItemId"
     ),
     engineer_ids AS (
       SELECT DISTINCT engineer."defectItemId" AS id
@@ -679,8 +690,7 @@ export function overviewBundleSql(input: {
                  AND impact."amountType"::text = 'ACTUAL_COST'
                  AND impact."payerType"::text = 'COMPANY'
              ) AS company_cost
-      FROM public.defect_financial_impacts impact
-      JOIN filtered fd ON fd.id = impact."defectItemId"
+      FROM scoped_impacts impact
       GROUP BY impact."defectItemId"
     ),
     exposure AS (
@@ -700,23 +710,20 @@ export function overviewBundleSql(input: {
               OR impact."amountType"::text = 'RECOVERY'
             )
         )::int AS records
-      FROM public.defect_financial_impacts impact
-      JOIN filtered fd ON fd.id = impact."defectItemId"
+      FROM scoped_impacts impact
     ),
     approved AS (
       SELECT DISTINCT ON (impact."defectItemId") impact."defectItemId" AS id, impact."amountByn" AS amount
-      FROM public.defect_financial_impacts impact
-      JOIN filtered fd ON fd.id = impact."defectItemId"
+      FROM scoped_impacts impact
       WHERE impact.status::text = 'CONFIRMED' AND impact."amountType"::text = 'APPROVED_AMOUNT'
-        AND fd.status IN ('IN_PROGRESS', 'PENDING_INSPECTION')
+        AND impact.defect_status IN ('IN_PROGRESS', 'PENDING_INSPECTION')
       ORDER BY impact."defectItemId", impact."occurredAt" DESC, impact.id DESC
     ),
     estimate AS (
       SELECT DISTINCT ON (impact."defectItemId") impact."defectItemId" AS id, impact."amountByn" AS amount
-      FROM public.defect_financial_impacts impact
-      JOIN filtered fd ON fd.id = impact."defectItemId"
+      FROM scoped_impacts impact
       WHERE impact.status::text = 'CONFIRMED' AND impact."amountType"::text = 'ESTIMATE'
-        AND fd.status IN ('IN_PROGRESS', 'PENDING_INSPECTION')
+        AND impact.defect_status IN ('IN_PROGRESS', 'PENDING_INSPECTION')
       ORDER BY impact."defectItemId", impact."occurredAt" DESC, impact.id DESC
     ),
     type_counts AS (

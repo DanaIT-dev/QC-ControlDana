@@ -59,6 +59,17 @@ if (!proxy.includes('"443:443"') && !proxy.includes('443:443')) {
 if (!yaml.includes('Caddyfile.production')) {
   fail('the reverse proxy must terminate TLS');
 }
+if (
+  !proxy.includes('--cacert /etc/caddy/tls/fullchain.pem') ||
+  !proxy.includes('--resolve "$$SGR_TLS_DOMAIN:443:127.0.0.1"') ||
+  !proxy.includes('https://$$SGR_TLS_DOMAIN/login') ||
+  !proxy.includes('https://$$SGR_TLS_DOMAIN/api/health')
+) {
+  fail('the reverse proxy healthcheck must verify local TLS for the web and API routes');
+}
+if (/wget[^\n]*http:\/\/127\.0\.0\.1:80/.test(proxy)) {
+  fail('the reverse proxy healthcheck must not follow the HTTP redirect to 127.0.0.1');
+}
 if (yaml.includes('mailpit') || yaml.includes('SEED_DEMO_PASSWORD') || yaml.includes('db:seed')) {
   fail('production compose must not include mailpit or seed');
 }

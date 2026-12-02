@@ -223,12 +223,14 @@ async function collectSignals(
       SELECT d.id, d.status::text AS status, d."defectTypeId" AS type_id, dt.name AS type_name,
              a."objectId" AS object_id
       ${scopedFrom(input.where, Prisma.sql`JOIN public.defect_types dt ON dt.id = d."defectTypeId"`)}
+      AND d.status::text = 'COMPLETED'
     ),
     flags AS (
       SELECT attempt."defectItemId" AS id,
              bool_or(attempt.status::text = 'REJECTED') AS rejected,
              count(*)::int AS attempts
       FROM public.defect_inspection_attempts attempt
+      JOIN analytics_scope_defects scope_defect ON scope_defect.id = attempt."defectItemId"
       GROUP BY attempt."defectItemId"
     ),
     base AS (
@@ -414,7 +416,7 @@ async function collectSignals(
         SELECT attempt."defectItemId" AS id,
                EXTRACT(EPOCH FROM (attempt."reviewedAt" - attempt."submittedAt")) AS seconds
         FROM public.defect_inspection_attempts attempt
-        JOIN public.defect_items item ON item.id = attempt."defectItemId"
+        JOIN analytics_scope_defects item ON item.id = attempt."defectItemId"
         WHERE attempt."reviewedAt" IS NOT NULL
           AND attempt."reviewedAt" >= attempt."submittedAt"
           AND attempt."submittedAt" >= item."createdAt"
@@ -544,18 +546,22 @@ async function collectSignals(
 
   if (input.financial) {
     const costs = await raw<GroupRow>(Prisma.sql`
-      WITH per_defect AS (
-        SELECT d.id, d."defectTypeId" AS type_id, dt.name AS type_name,
-               sum(impact."amountByn") AS amount
-        ${scopedFrom(
-          input.where,
-          Prisma.sql`JOIN public.defect_types dt ON dt.id = d."defectTypeId"
-            JOIN public.defect_financial_impacts impact ON impact."defectItemId" = d.id
-              AND impact.status::text = 'CONFIRMED'
-              AND impact."amountType"::text = 'ACTUAL_COST'
-              AND impact."payerType"::text = 'COMPANY'`,
-        )}
-        GROUP BY d.id, d."defectTypeId", dt.name
+      WITH company_costs AS MATERIALIZED (
+        SELECT impact."defectItemId", sum(impact."amountByn") AS amount
+        FROM public.defect_financial_impacts impact
+        WHERE impact.status::text = 'CONFIRMED'
+          AND impact."amountType"::text = 'ACTUAL_COST'
+          AND impact."payerType"::text = 'COMPANY'
+          AND impact."defectItemId" IN (SELECT scope_defect.id FROM analytics_scope_defects scope_defect)
+        GROUP BY impact."defectItemId"
+      ),
+      per_defect AS (
+        SELECT d.id, d."defectTypeId" AS type_id, dt.name AS type_name, company_costs.amount
+        FROM company_costs
+        JOIN analytics_scope_defects d ON d.id = company_costs."defectItemId"
+        JOIN public.acts a ON a.id = d."actId"
+        JOIN public.defect_types dt ON dt.id = d."defectTypeId"
+        WHERE ${input.where}
       )
       SELECT type_id::text AS dim_id, type_name AS dim_label, NULL::text AS dim2_id, NULL::text AS dim2_label,
              count(*)::int AS support,

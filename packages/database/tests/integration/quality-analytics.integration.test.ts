@@ -685,29 +685,41 @@ describe('quality analytics invariants', () => {
             userId: adminId,
           };
           const runs: number[] = [];
+          const phaseRuns: Array<Record<string, number>> = [];
           let payload: Record<string, unknown> = {};
           let serializationMs = 0;
           let responseBytes = 0;
           for (let run = 0; run < 6; run += 1) {
             const started = Date.now();
             let phase = 'materialize';
+            const mark = () => Date.now();
             try {
+              let tick = mark();
               await tx.$executeRaw(dropAnalyticsScopeSql());
+              const dropMs = mark() - tick;
+              tick = mark();
               await tx.$executeRaw(materializeSql);
+              const materializeMs = mark() - tick;
+              tick = mark();
               await tx.$executeRaw(indexAnalyticsScopeSql());
+              const indexMs = mark() - tick;
+              tick = mark();
               await tx.$executeRaw`ANALYZE analytics_scope_defects`;
+              const analyzeMs = mark() - tick;
               phase = 'probe';
+              tick = mark();
               const probe = await withMaterializedAnalyticsScope(() =>
                 tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(
                   Prisma.sql`EXPLAIN SELECT count(*)::int ${scopedFrom(Prisma.sql`TRUE`)}`,
                 ),
               );
+              const probeMs = mark() - tick;
               const probeText = probe.map((row) => row['QUERY PLAN']).join('\n');
               if (!probeText.includes('analytics_scope_defects')) {
                 throw new Error(`scope probe missed the temp table: ${probeText}`);
               }
               phase = 'refresh';
-              const refreshStarted = Date.now();
+              tick = mark();
               await withMaterializedAnalyticsScope(() =>
                 refreshAnalyticsPatterns((query) => tx.$queryRaw(query), tx, {
                   where,
@@ -717,19 +729,23 @@ describe('quality analytics invariants', () => {
                   crossOrganization: true,
                 }),
               );
+              const refreshMs = mark() - tick;
               phase = 'bundle';
-              const refreshMs = Date.now() - refreshStarted;
-              const bundleStarted = Date.now();
+              tick = mark();
               const rows =
                 await tx.$queryRaw<Array<{ payload: Record<string, unknown> }>>(bundleSql);
-              console.log(
-                JSON.stringify({
-                  run,
-                  refreshMs,
-                  bundleMs: Date.now() - bundleStarted,
-                  totalMs: Date.now() - started,
-                }),
-              );
+              const bundleMs = mark() - tick;
+              phaseRuns.push({
+                run,
+                dropMs,
+                materializeMs,
+                indexMs,
+                analyzeMs,
+                probeMs,
+                refreshMs,
+                bundleMs,
+                totalMs: Date.now() - started,
+              });
               payload = rows[0]?.payload ?? {};
               const serialStarted = Date.now();
               const body = JSON.stringify(payload);
@@ -799,6 +815,7 @@ describe('quality analytics invariants', () => {
             serializationMs,
             responseBytes,
             records,
+            phaseRuns,
           };
         },
         { maxWait: 10_000, timeout: 360_000 },
@@ -860,6 +877,7 @@ describe('quality analytics invariants', () => {
             databaseMs: measured.databaseMs,
             serializationMs: measured.serializationMs,
             responseBytes: measured.responseBytes,
+            phaseRuns: measured.phaseRuns,
             queries: manifest,
           },
           null,
