@@ -542,6 +542,20 @@ type PlaywrightSuite = {
   suites?: PlaywrightSuite[];
 };
 
+function withoutAnsi(value: string): string {
+  const marker = String.fromCharCode(0x1b);
+  let result = '';
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] !== marker) {
+      result += value[index];
+      continue;
+    }
+    const end = value.indexOf('m', index);
+    index = end === -1 ? value.length : end;
+  }
+  return result;
+}
+
 function collectPlaywrightFailures(suite: PlaywrightSuite, file: string, out: string[]): void {
   const currentFile = suite.file || file;
   for (const spec of suite.specs ?? []) {
@@ -551,14 +565,14 @@ function collectPlaywrightFailures(suite: PlaywrightSuite, file: string, out: st
     const failed = spec.tests
       ?.flatMap((test) => test.results ?? [])
       .find((result) => result.status === 'failed' || result.status === 'timedOut');
-    const message = (failed?.error?.message ?? 'failed')
-      .split('\n')
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0)
-      .slice(0, 8)
-      .join(' | ')
-      .replace(/\u001b\[[0-9;]*m/g, '')
-      .slice(0, 700);
+    const message = withoutAnsi(
+      (failed?.error?.message ?? 'failed')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .slice(0, 8)
+        .join(' | '),
+    ).slice(0, 700);
     out.push(`${currentFile} › ${spec.title ?? 'spec'}: ${message}`);
   }
   for (const child of suite.suites ?? []) {
