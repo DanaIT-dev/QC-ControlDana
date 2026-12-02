@@ -34,6 +34,29 @@ function fingerprint(secret: string): string {
   return createHash('sha256').update(secret).digest('hex').slice(0, 12);
 }
 
+async function waitForAdmin(pool: Pool): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let last: unknown;
+  while (Date.now() < deadline) {
+    try {
+      await pool.query('SELECT 1');
+      return;
+    } catch (error) {
+      last = error;
+      const message = error instanceof Error ? error.message : '';
+      if (
+        !/ECONNREFUSED|EAI_AGAIN|Connection terminated|the database system is starting up|57P03/i.test(
+          message,
+        )
+      ) {
+        throw error;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+  throw last instanceof Error ? last : new Error('PostgreSQL did not accept connections');
+}
+
 async function assertAdmin(pool: Pool): Promise<void> {
   const { rows } = await pool.query<{ rolsuper: boolean }>(
     `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`,
@@ -248,6 +271,7 @@ async function main(): Promise<void> {
 
   const admin = new Pool({ connectionString: postgresUrlWithoutSchema(adminUrl) });
   try {
+    await waitForAdmin(admin);
     await assertAdmin(admin);
     await ensureGroup(admin, 'sgr_owner', { bypassrls: true, login: false });
     await ensureGroup(admin, 'sgr_app', { bypassrls: false, login: false });
@@ -294,5 +318,9 @@ async function main(): Promise<void> {
 void main().catch((error: unknown) => {
   const message = error instanceof Error ? error.message : 'Role provisioning failed';
   console.error(message);
+  if (process.env.GITHUB_ACTIONS === 'true') {
+    const line = message.replaceAll('\n', ' ').slice(0, 700);
+    console.error(`::error::${line}`);
+  }
   process.exit(1);
 });
