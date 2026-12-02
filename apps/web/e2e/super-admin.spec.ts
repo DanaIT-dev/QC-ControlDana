@@ -273,7 +273,9 @@ test.describe('read-only SUPER_ADMIN oversight', () => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await login(page, SUPER_ADMIN_EMAIL);
-    await expect(page.getByRole('button', { name: 'Администрирование' })).toBeVisible();
+    const adminMenu = page.getByRole('button', { name: 'Администрирование' });
+    await adminMenu.scrollIntoViewIfNeeded();
+    await expect(adminMenu).toBeVisible();
     await clickAdminNavItem(page, 'Состояние системы');
     await expect(page).toHaveURL(/\/system-status$/);
     await expect(

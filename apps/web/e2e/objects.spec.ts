@@ -228,18 +228,31 @@ test.describe('objects directory', () => {
 
     await page.getByRole('button', { name: 'Меню пользователя' }).click();
     await page.getByRole('menuitem', { name: 'Выйти' }).click();
+    await expect(page).toHaveURL(/\/login/);
     await page.getByLabel('Электронная почта').fill(email);
     await page.getByLabel('Пароль', { exact: true }).fill(tempPassword);
     await page.getByRole('button', { name: 'Войти' }).click();
     await expect(page).toHaveURL(/\/change-password/);
     await expect(page.getByText('Смена временного пароля')).toBeVisible();
-    await page.getByLabel('Текущий пароль').fill(tempPassword);
-    await page.getByLabel('Новый пароль').fill(DEMO_PASSWORD);
-    await page.getByLabel('Текущий пароль').fill(tempPassword);
+    const currentPassword = page.getByLabel('Текущий пароль');
+    const newPassword = page.getByLabel('Новый пароль');
+    await expect(async () => {
+      await newPassword.fill(DEMO_PASSWORD);
+      await currentPassword.fill(tempPassword);
+      await expect(newPassword).toHaveValue(DEMO_PASSWORD, { timeout: 1_000 });
+      await expect(currentPassword).toHaveValue(tempPassword, { timeout: 1_000 });
+      await expect(page.getByText('Требования выполнены')).toBeVisible({ timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Сменить пароль' }).click();
     await expect(page).toHaveURL(/\/complete-profile/);
-    await page.getByLabel('Номер телефона').fill('+375291112233');
-    await page.getByLabel('Дата рождения').fill('1990-01-15');
+    const phone = page.getByLabel('Номер телефона');
+    const birthDate = page.getByLabel('Дата рождения');
+    await expect(async () => {
+      await phone.fill('+375291112233');
+      await birthDate.fill('1990-01-15');
+      await expect(phone).toHaveValue('+375291112233', { timeout: 1_000 });
+      await expect(birthDate).toHaveValue('1990-01-15', { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     await page.getByRole('button', { name: 'Сохранить карточку' }).click();
     await expect(page).toHaveURL(/\/registry/);
     await page.goto('/objects');

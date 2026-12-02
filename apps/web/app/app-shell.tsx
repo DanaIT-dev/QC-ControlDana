@@ -36,7 +36,7 @@ export function AppShell({ user, children }: { user: SafeUserProfile; children: 
           <AppNav
             role={user.role}
             variant="desktop"
-            className="hidden min-w-0 flex-1 flex-nowrap xl:flex"
+            className="hidden min-w-0 flex-1 flex-nowrap overflow-x-auto [scrollbar-width:none] xl:flex [&::-webkit-scrollbar]:hidden"
           />
           <div
             data-slot="app-header-actions"

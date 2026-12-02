@@ -551,7 +551,14 @@ function collectPlaywrightFailures(suite: PlaywrightSuite, file: string, out: st
     const failed = spec.tests
       ?.flatMap((test) => test.results ?? [])
       .find((result) => result.status === 'failed' || result.status === 'timedOut');
-    const message = (failed?.error?.message ?? 'failed').split('\n')[0]?.slice(0, 300) ?? 'failed';
+    const message = (failed?.error?.message ?? 'failed')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+      .slice(0, 8)
+      .join(' | ')
+      .replace(/\u001b\[[0-9;]*m/g, '')
+      .slice(0, 700);
     out.push(`${currentFile} › ${spec.title ?? 'spec'}: ${message}`);
   }
   for (const child of suite.suites ?? []) {

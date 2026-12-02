@@ -34,9 +34,17 @@ export async function clickAdminNavItem(page: Page, name: string) {
     return;
   }
   const trigger = page.getByRole('button', { name: 'Администрирование' });
+  await trigger.scrollIntoViewIfNeeded();
   await expect(trigger).toBeVisible();
-  await trigger.click();
-  await page.getByRole('menuitem', { name, exact: true }).click();
+  const item = page.getByRole('menuitem', { name, exact: true });
+  // Scroll the trigger into the nav slot, then open the menu again if hydration swallowed the click.
+  await expect(async () => {
+    if (!(await item.isVisible())) {
+      await trigger.click({ timeout: 3_000 });
+    }
+    await expect(item).toBeVisible({ timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
+  await item.click();
 }
 
 export async function expectPrimaryNavItem(page: Page, name: string, visible: boolean) {
@@ -83,6 +91,7 @@ export async function expectAdminNavItem(page: Page, name: string, visible: bool
     await page.keyboard.press('Escape');
     return;
   }
+  await trigger.scrollIntoViewIfNeeded();
   await expect(trigger).toBeVisible();
   await trigger.click();
   await expect(page.getByRole('menuitem', { name, exact: true })).toBeVisible();
