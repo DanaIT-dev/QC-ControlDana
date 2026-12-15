@@ -5,6 +5,7 @@ import { basename, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
 import {
+  acquireBackupLock,
   assertRestoreDatabaseName,
   readEncryptedBackup,
   writeEncryptedBackup,
@@ -74,5 +75,15 @@ describe('encrypted backup bundle', () => {
       (entry) => entry.startsWith('sgr-backup-read-') && !before.has(entry),
     );
     expect(leftovers).toEqual([]);
+  });
+
+  it('refuses a second backup while the first lock is held', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'sgr-backup-lock-'));
+    directories.push(root);
+    const release = acquireBackupLock(root);
+    expect(() => acquireBackupLock(root)).toThrow(/already running/);
+    release();
+    const again = acquireBackupLock(root);
+    again();
   });
 });

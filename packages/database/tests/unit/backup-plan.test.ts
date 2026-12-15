@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   RECOMMENDED_BACKUP_RETENTION,
+  assertBackupCapacity,
   backupClassFor,
+  isBackupStale,
   selectBackupsToDelete,
 } from '../../src/backup-plan';
 
@@ -40,5 +42,20 @@ describe('backup retention', () => {
     expect(drop).not.toContain('monthly-3');
     const recommended = selectBackupsToDelete(records, RECOMMENDED_BACKUP_RETENTION);
     expect(recommended.filter((id) => id.startsWith('daily-'))).toHaveLength(0);
+  });
+
+  it('keeps an hourly point only when the backup is requested as hourly', () => {
+    expect(backupClassFor(new Date('2026-09-02T13:00:00.000Z'), 'hourly')).toBe('hourly');
+    expect(RECOMMENDED_BACKUP_RETENTION.hourly).toBe(24);
+    expect(assertBackupCapacity(10, 10)).toBeUndefined();
+    expect(() => assertBackupCapacity(9, 10)).toThrow(/free space/);
+    expect(isBackupStale(null, new Date('2026-09-02T13:00:00.000Z'), 60 * 60 * 1000)).toBe(true);
+    expect(
+      isBackupStale(
+        '2026-09-02T12:30:00.000Z',
+        new Date('2026-09-02T13:00:00.000Z'),
+        60 * 60 * 1000,
+      ),
+    ).toBe(false);
   });
 });

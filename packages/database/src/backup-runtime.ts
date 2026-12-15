@@ -1,13 +1,28 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  statfsSync,
+  unlinkSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import {
+  assertBackupCapacity,
   backupClassFor,
   backupPruneEnabled,
   retentionForProfile,
   selectBackupsToDelete,
+  type BackupClass,
   type BackupRecord,
 } from './backup-plan';
 import { decryptFile, encryptFile, sha256File } from './backup-archive';
@@ -32,7 +47,7 @@ export type BackupObject = {
 export type BackupManifest = {
   version: 1;
   createdAt: string;
-  backupClass: 'daily' | 'weekly' | 'monthly';
+  backupClass: BackupClass;
   encryption: 'node-aes-256-gcm';
   databaseName: string;
   bucket: string;
@@ -189,6 +204,48 @@ function unbundleBackup(plain: Buffer): {
   return { metadata: header.metadata, objects, dump };
 }
 
+function pidIsRunning(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
+export function acquireBackupLock(backupRoot: string): () => void {
+  mkdirSync(backupRoot, { recursive: true });
+  const path = join(backupRoot, '.backup.lock');
+  const take = () => {
+    const fd = openSync(path, 'wx');
+    writeSync(fd, `${process.pid}\n`);
+    closeSync(fd);
+  };
+  try {
+    take();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') {
+      throw error;
+    }
+    const recorded = Number.parseInt(readFileSync(path, 'utf8'), 10);
+    if (pidIsRunning(recorded)) {
+      throw new Error('Another backup is already running', { cause: error });
+    }
+    unlinkSync(path);
+    take();
+  }
+  return () => {
+    try {
+      unlinkSync(path);
+    } catch {
+      // The lock is already gone after an interrupted cleanup.
+    }
+  };
+}
+
 export async function writeEncryptedBackup(input: {
   repoRoot: string;
   backupRoot: string;
@@ -209,6 +266,7 @@ export async function writeEncryptedBackup(input: {
     input.backupRoot,
     'Backup encryption key must not be stored inside the backup directory',
   );
+  const release = acquireBackupLock(input.backupRoot);
   const createdAt = new Date();
   const id = createdAt.toISOString().replace(/[:.]/g, '-');
   const directory = join(input.backupRoot, id);
@@ -216,12 +274,15 @@ export async function writeEncryptedBackup(input: {
   mkdirSync(directory, { recursive: true });
   mkdirSync(scratch, { recursive: true });
   try {
+    writeFileSync(join(directory, 'INCOMPLETE'), '1\n');
     const plainBundle = join(scratch, 'bundle.bin');
     const plain = bundleBackup({
       dump: input.dump,
       objects: input.objects,
       metadata: input.metadata,
     });
+    const space = statfsSync(input.backupRoot);
+    assertBackupCapacity(Number(space.bavail) * Number(space.bsize), plain.length * 2);
     writeFileSync(plainBundle, plain);
     const plaintextSha256 = sha256(plain);
     const cipherPath = join(directory, 'backup.enc');
@@ -234,7 +295,10 @@ export async function writeEncryptedBackup(input: {
     const manifest: BackupManifest = {
       version: 1,
       createdAt: createdAt.toISOString(),
-      backupClass: backupClassFor(createdAt),
+      backupClass: backupClassFor(
+        createdAt,
+        process.env.BACKUP_SCOPE === 'hourly' ? 'hourly' : 'calendar',
+      ),
       encryption: 'node-aes-256-gcm',
       databaseName: input.databaseName,
       bucket: input.bucket,
@@ -248,6 +312,7 @@ export async function writeEncryptedBackup(input: {
       join(directory, 'SHA256SUMS'),
       `${ciphertextSha256}  backup.enc\n${plaintextSha256}  bundle.plain\n`,
     );
+    unlinkSync(join(directory, 'INCOMPLETE'));
     applyRetention(input.backupRoot);
     log('info', 'backup_completed', {
       backupClass: manifest.backupClass,
@@ -256,8 +321,14 @@ export async function writeEncryptedBackup(input: {
       dumpBytes: input.dump.length,
     });
     return { directory, manifest };
+  } catch (error) {
+    log('error', 'backup_failed', {
+      reason: error instanceof Error ? error.message : 'backup failed',
+    });
+    throw error;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
+    release();
   }
 }
 
@@ -266,6 +337,9 @@ export async function readEncryptedBackup(input: { directory: string; keyFile: s
   dump: Buffer;
   objects: BackupObject[];
 }> {
+  if (existsSync(join(input.directory, 'INCOMPLETE'))) {
+    throw new Error('Backup did not finish');
+  }
   const manifest = JSON.parse(
     readFileSync(join(input.directory, 'manifest.json'), 'utf8'),
   ) as BackupManifest;
