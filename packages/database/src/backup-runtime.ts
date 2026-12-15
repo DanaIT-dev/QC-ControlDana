@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
-import { backupClassFor, selectBackupsToDelete, type BackupRecord } from './backup-plan';
+import {
+  backupClassFor,
+  backupPruneEnabled,
+  retentionForProfile,
+  selectBackupsToDelete,
+  type BackupRecord,
+} from './backup-plan';
 import { decryptFile, encryptFile, sha256File } from './backup-archive';
 
 const POSTGRES_CONTAINER = process.env.SGR_POSTGRES_CONTAINER ?? 'sgr-registry-postgres';
@@ -33,6 +39,7 @@ export type BackupManifest = {
   plaintextSha256: string;
   ciphertextSha256: string;
   components: Array<'postgresql' | 'object-storage' | 'config-metadata'>;
+  keyId?: string;
 };
 
 function log(
@@ -218,7 +225,11 @@ export async function writeEncryptedBackup(input: {
     writeFileSync(plainBundle, plain);
     const plaintextSha256 = sha256(plain);
     const cipherPath = join(directory, 'backup.enc');
-    encryptFile(plainBundle, cipherPath, input.keyFile);
+    const keyId = process.env.BACKUP_KEY_ID;
+    if (keyId && !/^[a-z0-9][a-z0-9-]{0,31}$/.test(keyId)) {
+      throw new Error('BACKUP_KEY_ID is not allowed');
+    }
+    encryptFile(plainBundle, cipherPath, input.keyFile, keyId);
     const ciphertextSha256 = await sha256File(cipherPath);
     const manifest: BackupManifest = {
       version: 1,
@@ -230,6 +241,7 @@ export async function writeEncryptedBackup(input: {
       plaintextSha256,
       ciphertextSha256,
       components: ['postgresql', 'object-storage', 'config-metadata'],
+      ...(keyId ? { keyId } : {}),
     };
     writeFileSync(join(directory, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     writeFileSync(
@@ -278,6 +290,11 @@ export async function readEncryptedBackup(input: { directory: string; keyFile: s
 }
 
 function applyRetention(backupRoot: string): void {
+  if (!backupPruneEnabled()) {
+    log('info', 'backup_prune_skipped', { reason: 'BACKUP_PRUNE_ENABLED is not true' });
+    return;
+  }
+  const retention = retentionForProfile(process.env.BACKUP_RETENTION_PROFILE);
   const records: BackupRecord[] = [];
   for (const entry of readdirSync(backupRoot)) {
     const manifestPath = join(backupRoot, entry, 'manifest.json');
@@ -291,7 +308,7 @@ function applyRetention(backupRoot: string): void {
       continue;
     }
   }
-  for (const id of selectBackupsToDelete(records)) {
+  for (const id of selectBackupsToDelete(records, retention)) {
     rmSync(join(backupRoot, id), { recursive: true, force: true });
     log('info', 'backup_expired', { id });
   }

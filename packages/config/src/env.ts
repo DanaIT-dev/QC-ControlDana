@@ -168,6 +168,15 @@ const envSchema = z
     MAILPIT_API_URL: z.url().default('http://127.0.0.1:8025'),
     WORKER_HEALTH_PORT: z.coerce.number().int().min(0).max(65535).default(3002),
     WORKER_READY_TIMEOUT_MS: z.coerce.number().int().positive().default(10_000),
+    ATTACHMENT_CONTENT_ENCRYPTION: z.enum(['off', 'on']).default('off'),
+    SGR_KEYRING_FILE: z.string().min(1).optional(),
+    SGR_ENCRYPTION_ROLLOUT_ACK: z.string().optional(),
+    BACKUP_KEY_ID: z
+      .string()
+      .regex(/^[a-z0-9][a-z0-9-]{0,31}$/)
+      .optional(),
+    BACKUP_PRUNE_ENABLED: booleanFalse,
+    BACKUP_RETENTION_PROFILE: z.enum(['current', 'recommended']).default('current'),
   })
   .superRefine((value, ctx) => {
     const production = value.NODE_ENV === 'production';
@@ -256,6 +265,16 @@ const envSchema = z
           message: 'production absolute session lifetime must not exceed 7 days',
         });
       }
+      if (
+        value.ATTACHMENT_CONTENT_ENCRYPTION === 'on' &&
+        value.SGR_ENCRYPTION_ROLLOUT_ACK !== 'confirmed'
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SGR_ENCRYPTION_ROLLOUT_ACK'],
+          message: 'Production attachment encryption requires SGR_ENCRYPTION_ROLLOUT_ACK=confirmed',
+        });
+      }
       if (!value.WEB_ORIGIN.startsWith('https://')) {
         ctx.addIssue({
           code: 'custom',
@@ -263,6 +282,13 @@ const envSchema = z
           message: 'WEB_ORIGIN must use HTTPS in production',
         });
       }
+    }
+    if (value.ATTACHMENT_CONTENT_ENCRYPTION === 'on' && !value.SGR_KEYRING_FILE) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SGR_KEYRING_FILE'],
+        message: 'SGR_KEYRING_FILE is required when attachment encryption is on',
+      });
     }
     if (value.NODE_ENV === 'production') {
       const runtimeUrls: Array<[string, string, string]> = [

@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { backupClassFor, selectBackupsToDelete } from '../../src/backup-plan';
+import {
+  RECOMMENDED_BACKUP_RETENTION,
+  backupClassFor,
+  selectBackupsToDelete,
+} from '../../src/backup-plan';
 
 describe('backup retention', () => {
   it('classifies the first day of a month as monthly and Sundays as weekly', () => {
@@ -34,5 +38,7 @@ describe('backup retention', () => {
     expect(drop).not.toContain('daily-8');
     expect(drop).toContain('monthly-0');
     expect(drop).not.toContain('monthly-3');
+    const recommended = selectBackupsToDelete(records, RECOMMENDED_BACKUP_RETENTION);
+    expect(recommended.filter((id) => id.startsWith('daily-'))).toHaveLength(0);
   });
 });
