@@ -22,7 +22,9 @@ import {
   generateRecoveryCode,
   generateTotpSecret,
   hashRecoveryCode,
+  insertAuditLogRow,
   loadProcessKeyring,
+  signUserRlsContext,
   totpAuthUrl,
   verifyTotp,
   type EnvelopeCipher,
@@ -720,17 +722,42 @@ export class AuthService {
     newValue?: Record<string, unknown>;
   }): Promise<void> {
     assertAuditPayloadSafe(input.newValue);
-    await this.prisma.auditLog.create({
-      data: {
-        actorUserId: input.actorUserId,
-        action: input.action,
-        entityType: input.entityType,
-        entityId: input.entityId,
-        newValue: input.newValue ? toJsonValue(input.newValue) : undefined,
-        ipAddress: input.ipAddress,
-        requestId: input.requestId,
-        occurredAt: new Date(),
-      },
+    const row = {
+      actorUserId: input.actorUserId,
+      actorName: null,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      parentEntityType: null,
+      parentEntityId: null,
+      oldValue: null,
+      newValue: input.newValue ? toJsonValue(input.newValue) : null,
+      reason: null,
+      source: 'WEB' as const,
+      occurredAt: new Date(),
+      ipAddress: input.ipAddress,
+      requestId: input.requestId,
+    };
+    if (!input.actorUserId) {
+      await insertAuditLogRow(this.prisma, row);
+      return;
+    }
+    const actor = await this.prisma.user.findUnique({
+      where: { id: input.actorUserId },
+      select: { sessionVersion: true },
+    });
+    if (!actor) {
+      await insertAuditLogRow(this.prisma, { ...row, actorUserId: null });
+      return;
+    }
+    const token = signUserRlsContext(
+      { userId: input.actorUserId, sessionVersion: actor.sessionVersion },
+      loadConfig().RLS_CONTEXT_SECRET,
+    );
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT public.sgr_set_request_context(${token})`;
+      await insertAuditLogRow(tx, row);
+      await tx.$executeRaw`SELECT public.sgr_clear_request_context()`;
     });
   }
 

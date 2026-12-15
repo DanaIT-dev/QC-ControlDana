@@ -237,7 +237,7 @@ describe('AuthService login secrets and dummy verify', () => {
     };
     const prisma = {
       user: { findUnique: vi.fn().mockResolvedValue(null) },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
+      $executeRaw: vi.fn().mockResolvedValue(1),
     };
     const service = new AuthService(prisma as never, sessions as never, hasher as never);
     const request = { headers: { 'x-request-id': 'req-1' }, ip: '127.0.0.1', socket: {} };
@@ -251,12 +251,9 @@ describe('AuthService login secrets and dummy verify', () => {
 
     expect(hasher.verify).toHaveBeenCalledWith('dummy-hash', 'Dana-SGR-Demo-2026!');
     expect(sessions.incrementLoginFailures).toHaveBeenCalled();
-    const audit = prisma.auditLog.create.mock.calls[0]?.[0]?.data as {
-      action: string;
-      newValue: Record<string, unknown>;
-    };
-    expect(audit.action).toBe('LOGIN_FAILED');
-    expect(JSON.stringify(audit)).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!|sessionId/);
+    const auditValues = prisma.$executeRaw.mock.calls[0]?.slice(1) ?? [];
+    expect(auditValues).toContain('LOGIN_FAILED');
+    expect(JSON.stringify(auditValues)).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!|sessionId/);
   });
 
   it('does not open a session when a confirmed second factor has no code', async () => {
@@ -292,7 +289,10 @@ describe('AuthService login secrets and dummy verify', () => {
           secretCipher: 'sgr1.totp.totp-1.ciphertext',
         }),
       },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $transaction: vi.fn(async (callback: (tx: { $executeRaw: typeof vi.fn }) => Promise<void>) =>
+        callback({ $executeRaw: vi.fn().mockResolvedValue(1) }),
+      ),
     };
     const hasher = {
       hash: vi.fn(),
@@ -309,7 +309,7 @@ describe('AuthService login secrets and dummy verify', () => {
     ).rejects.toMatchObject({ message: AUTH_MFA_REQUIRED_MESSAGE });
     expect(sessions.save).not.toHaveBeenCalled();
     expect(sessions.resetLoginFailures).not.toHaveBeenCalled();
-    expect(JSON.stringify(prisma.auditLog.create.mock.calls)).not.toContain('Dana-SGR-Demo-2026!');
+    expect(JSON.stringify(prisma.$transaction.mock.calls)).not.toContain('Dana-SGR-Demo-2026!');
   });
 
   it('fails closed when the session store is unavailable', async () => {

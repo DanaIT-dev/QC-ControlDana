@@ -5,6 +5,7 @@ import { CONFIRMED_LAST_FIRST_TOKEN_ORDER, personNameWriteFields } from '@sgr-re
 import {
   createOwnerPrismaClient,
   createPrismaClient,
+  insertAuditLogRow,
   postgresUrlWithoutSchema,
   signUserRlsContext,
   withAuthenticatedDbContext,
@@ -522,8 +523,16 @@ describe('PostgreSQL RLS', () => {
        VALUES (gen_random_uuid(), 'LOGIN_FAILED', 'USER', 'unknown', now())
        RETURNING id`,
     );
-    expect(loginAudit.error).toBeUndefined();
-    expect(loginAudit.rows).toHaveLength(1);
+    expect(loginAudit.error).toBeTruthy();
+    const loginViaFunction = await sql(
+      authUrl,
+      `SELECT public.sgr_insert_audit_log(
+         NULL, NULL, 'LOGIN_FAILED', 'USER', 'unknown', NULL, NULL, NULL, NULL, NULL,
+         'WEB', now(), NULL, NULL
+       ) AS id`,
+    );
+    expect(loginViaFunction.error).toBeUndefined();
+    expect(loginViaFunction.rows).toHaveLength(1);
     const roleUpdate = await sql(authUrl, `UPDATE users SET role = 'ADMIN' WHERE id = $1`, [
       adminId,
     ]);
@@ -601,25 +610,44 @@ describe('PostgreSQL RLS', () => {
     expect(setOwner.error).toBeTruthy();
   });
 
-  it('allows audit insert and forbids runtime updates of audit_logs', async () => {
-    const inserted = await withAuthenticatedDbContext({
+  it('binds the audit author to the verified user and forbids runtime updates', async () => {
+    const direct = await sql(
+      appUrl,
+      `INSERT INTO audit_logs (id, action, "entityType", "entityId", "occurredAt", "actorUserId")
+       VALUES (gen_random_uuid(), 'ACT_CREATED', 'ACT', $1, now(), $2)`,
+      [actId, responsibleId],
+    );
+    expect(direct.error).toBeTruthy();
+    const requestId = `audit-bind-${randomUUID()}`;
+    await withAuthenticatedDbContext({
       prisma: appPrisma,
       secret,
       user: { id: adminId, sessionVersion: 1 },
       callback: (tx) =>
-        tx.auditLog.create({
-          data: {
-            action: 'ACT_CREATED',
-            entityType: 'ACT',
-            entityId: actId,
-            source: 'WEB',
-          },
+        insertAuditLogRow(tx, {
+          actorUserId: responsibleId,
+          actorName: 'Подмена',
+          action: 'ACT_CREATED',
+          entityType: 'ACT',
+          entityId: actId,
+          parentEntityType: null,
+          parentEntityId: null,
+          oldValue: null,
+          newValue: null,
+          reason: null,
+          source: 'WEB',
+          occurredAt: new Date('2000-01-01T00:00:00.000Z'),
+          ipAddress: null,
+          requestId,
         }),
     });
-    expect(inserted.id).toBeTruthy();
+    const stored = await owner.auditLog.findFirstOrThrow({ where: { requestId } });
+    expect(stored.actorUserId).toBe(adminId);
+    expect(stored.actorName).not.toBe('Подмена');
+    expect(stored.occurredAt.getUTCFullYear()).toBeGreaterThan(2000);
     const updated = await sql(appUrl, 'UPDATE audit_logs SET action = $1 WHERE id = $2', [
       'TAMPER',
-      inserted.id,
+      stored.id,
     ]);
     expect(updated.error).toBeTruthy();
   });
