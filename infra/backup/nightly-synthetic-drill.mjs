@@ -5,9 +5,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
-const { CreateBucketCommand, DeleteBucketCommand, DeleteObjectCommand, PutObjectCommand, S3Client } = createRequire(
-  new URL('../../packages/database/package.json', import.meta.url),
-)('@aws-sdk/client-s3');
+const {
+  CreateBucketCommand,
+  DeleteBucketCommand,
+  DeleteObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} = createRequire(new URL('../../packages/database/package.json', import.meta.url))(
+  '@aws-sdk/client-s3',
+);
 import { collectObjects, exportNightlySet, readNightlySet, runNightly } from './nightly-lib.mjs';
 
 const sourceDatabase = 'sgr_restore_drill_nightly';
@@ -66,7 +72,14 @@ try {
     }
   });
   await client.send(new PutObjectCommand({ Bucket: bucket, Key: objectKey, Body: photo }));
-  const dump = dockerOutput('pg_dump', '-U', 'sgr_registry', '-d', sourceDatabase, '--format=custom');
+  const dump = dockerOutput(
+    'pg_dump',
+    '-U',
+    'sgr_registry',
+    '-d',
+    sourceDatabase,
+    '--format=custom',
+  );
   const globals = dockerOutput('pg_dumpall', '-U', 'sgr_registry', '--globals-only');
   const listed = await collectObjects({
     endpoint: env.S3_ENDPOINT,
@@ -99,7 +112,17 @@ try {
   sql('postgres', `CREATE DATABASE ${restoredDatabase}`);
   const restore = spawnSync(
     'docker',
-    ['exec', '-i', 'sgr-registry-postgres', 'pg_restore', '-U', 'sgr_registry', '-d', restoredDatabase, '--no-owner'],
+    [
+      'exec',
+      '-i',
+      'sgr-registry-postgres',
+      'pg_restore',
+      '-U',
+      'sgr_registry',
+      '-d',
+      restoredDatabase,
+      '--no-owner',
+    ],
     { input: readFileSync(join(root, 'export', 'dump.custom')) },
   );
   if (restore.status !== 0) {
@@ -122,7 +145,9 @@ try {
 } finally {
   sql('postgres', `DROP DATABASE IF EXISTS ${sourceDatabase}`);
   sql('postgres', `DROP DATABASE IF EXISTS ${restoredDatabase}`);
-  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey })).catch(() => undefined);
+  await client
+    .send(new DeleteObjectCommand({ Bucket: bucket, Key: objectKey }))
+    .catch(() => undefined);
   await client.send(new DeleteBucketCommand({ Bucket: bucket })).catch(() => undefined);
   rmSync(root, { recursive: true, force: true });
   if (!passed) {
@@ -164,7 +189,20 @@ function sql(database, statement) {
   assertDrillName(database === 'postgres' ? 'sgr_restore_drill_admin' : database);
   const result = spawnSync(
     'docker',
-    ['exec', '-i', 'sgr-registry-postgres', 'psql', '-U', 'sgr_registry', '-d', database, '-v', 'ON_ERROR_STOP=1', '-Atc', statement],
+    [
+      'exec',
+      '-i',
+      'sgr-registry-postgres',
+      'psql',
+      '-U',
+      'sgr_registry',
+      '-d',
+      database,
+      '-v',
+      'ON_ERROR_STOP=1',
+      '-Atc',
+      statement,
+    ],
     { encoding: 'utf8' },
   );
   if (result.status !== 0) {
@@ -180,4 +218,3 @@ function dockerOutput(...args) {
   }
   return result.stdout;
 }
-

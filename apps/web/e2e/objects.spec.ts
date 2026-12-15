@@ -463,6 +463,7 @@ test.describe('objects directory', () => {
     await page.getByRole('button', { name: 'Создать' }).click();
     await expect(page.getByText('Объект создан')).toBeVisible();
     await page.getByLabel('Поиск по объектам').fill(name);
+    await expect(page).toHaveURL(new RegExp(`[?&]search=[^&]*${stamp}`));
     const createdRow = page.locator('tbody tr').filter({ hasText: name });
     await expect(createdRow).toHaveCount(1);
     await expect(createdRow.getByText(name)).toBeVisible();
@@ -496,6 +497,7 @@ test.describe('objects directory', () => {
     await expect(page.getByText('Объект сохранён')).toBeVisible();
     await page.reload();
     await page.getByLabel('Поиск по объектам').fill(name);
+    await expect(page).toHaveURL(new RegExp(`[?&]search=[^&]*${stamp}`));
     const savedRow = page.locator('tbody tr').filter({ hasText: name });
     await expect(savedRow).toHaveCount(1);
     await expect(savedRow.getByText('15.03.2024')).toBeVisible();
@@ -513,6 +515,7 @@ test.describe('objects directory', () => {
     await expect(page.getByText('Объект сохранён')).toBeVisible();
     await page.reload();
     await page.getByLabel('Поиск по объектам').fill(name);
+    await expect(page).toHaveURL(new RegExp(`[?&]search=[^&]*${stamp}`));
     const clearedRow = page.locator('tbody tr').filter({ hasText: name });
     await expect(clearedRow).toHaveCount(1);
     await expect(clearedRow.getByText('20.04.2024')).toBeVisible();
@@ -578,6 +581,7 @@ test.describe('objects directory', () => {
 
     await page.setViewportSize({ width: 1024, height: 768 });
     await page.getByLabel('Поиск по объектам').fill(name);
+    await expect(page).toHaveURL(new RegExp(`[?&]search=[^&]*${stamp}`));
     const addressCell = page.locator('tbody tr td').nth(1);
     await expect(addressCell).toContainText('проспект Независимости');
     const addressLayout = await addressCell.evaluate((element) => {

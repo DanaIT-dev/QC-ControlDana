@@ -16,7 +16,14 @@ import {
   writeFileSync,
   writeSync,
 } from 'node:fs';
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scryptSync } from 'node:crypto';
+import {
+  createCipheriv,
+  createDecipheriv,
+  createHash,
+  createHmac,
+  randomBytes,
+  scryptSync,
+} from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { basename, join, resolve, sep } from 'node:path';
 
@@ -125,20 +132,33 @@ export function encryptBuffer(plain, secret, keyId = 'nightly-1') {
   }
   const salt = randomBytes(SALT_LENGTH);
   const iv = randomBytes(IV_LENGTH);
-  const cipher = createCipheriv('aes-256-gcm', deriveKey(secret, salt), iv, { authTagLength: TAG_LENGTH });
+  const cipher = createCipheriv('aes-256-gcm', deriveKey(secret, salt), iv, {
+    authTagLength: TAG_LENGTH,
+  });
   const encrypted = Buffer.concat([cipher.update(plain), cipher.final()]);
   const tag = cipher.getAuthTag();
   const keyIdBytes = Buffer.from(keyId, 'utf8');
-  return Buffer.concat([MAGIC_V2, Buffer.from([keyIdBytes.length]), keyIdBytes, salt, iv, tag, encrypted]);
+  return Buffer.concat([
+    MAGIC_V2,
+    Buffer.from([keyIdBytes.length]),
+    keyIdBytes,
+    salt,
+    iv,
+    tag,
+    encrypted,
+  ]);
 }
 
 export function decryptBuffer(payload, secret) {
-  const versioned = payload.length >= MAGIC_V2.length && payload.subarray(0, MAGIC_V2.length).equals(MAGIC_V2);
+  const versioned =
+    payload.length >= MAGIC_V2.length && payload.subarray(0, MAGIC_V2.length).equals(MAGIC_V2);
   const legacy = payload.length >= MAGIC.length && payload.subarray(0, MAGIC.length).equals(MAGIC);
   if (!versioned && !legacy) {
     throw new Error('Backup payload is not an encrypted archive');
   }
-  const headerStart = versioned ? MAGIC_V2.length + 1 + (payload[MAGIC_V2.length] ?? 0) : MAGIC.length;
+  const headerStart = versioned
+    ? MAGIC_V2.length + 1 + (payload[MAGIC_V2.length] ?? 0)
+    : MAGIC.length;
   if (payload.length < headerStart + SALT_LENGTH + IV_LENGTH + TAG_LENGTH) {
     throw new Error('Backup payload is not an encrypted archive');
   }
@@ -147,7 +167,9 @@ export function decryptBuffer(payload, secret) {
   const tagStart = headerStart + SALT_LENGTH + IV_LENGTH;
   const tag = payload.subarray(tagStart, tagStart + TAG_LENGTH);
   const encrypted = payload.subarray(tagStart + TAG_LENGTH);
-  const decipher = createDecipheriv('aes-256-gcm', deriveKey(secret, salt), iv, { authTagLength: TAG_LENGTH });
+  const decipher = createDecipheriv('aes-256-gcm', deriveKey(secret, salt), iv, {
+    authTagLength: TAG_LENGTH,
+  });
   decipher.setAuthTag(tag);
   return Buffer.concat([decipher.update(encrypted), decipher.final()]);
 }
@@ -253,7 +275,14 @@ function hmac(key, value) {
   return createHmac('sha256', key).update(value).digest();
 }
 
-export function signS3Request({ method, url, accessKeyId, secretAccessKey, region, now = new Date() }) {
+export function signS3Request({
+  method,
+  url,
+  accessKeyId,
+  secretAccessKey,
+  region,
+  now = new Date(),
+}) {
   const amzdate = now.toISOString().replace(/[:-]|\.\d{3}/g, '');
   const datestamp = amzdate.slice(0, 8);
   const scope = `${datestamp}/${region}/s3/aws4_request`;
@@ -279,7 +308,10 @@ export function signS3Request({ method, url, accessKeyId, secretAccessKey, regio
     EMPTY_PAYLOAD_HASH,
   ].join('\n');
   const stringToSign = ['AWS4-HMAC-SHA256', amzdate, scope, sha256(canonical)].join('\n');
-  const key = hmac(hmac(hmac(hmac(`AWS4${secretAccessKey}`, datestamp), region), 's3'), 'aws4_request');
+  const key = hmac(
+    hmac(hmac(hmac(`AWS4${secretAccessKey}`, datestamp), region), 's3'),
+    'aws4_request',
+  );
   const signature = createHmac('sha256', key).update(stringToSign).digest('hex');
   return {
     authorization: `AWS4-HMAC-SHA256 Credential=${accessKeyId}/${scope}, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=${signature}`,
@@ -301,10 +333,20 @@ async function signedText(input) {
   if (!response.ok) {
     throw new Error(`Object storage request failed with status ${response.status}`);
   }
-  return input.method === 'GET' && input.binary ? Buffer.from(await response.arrayBuffer()) : response.text();
+  return input.method === 'GET' && input.binary
+    ? Buffer.from(await response.arrayBuffer())
+    : response.text();
 }
 
-export async function collectObjects({ endpoint, bucket, region, accessKeyId, secretAccessKey, inventory, fetchImpl }) {
+export async function collectObjects({
+  endpoint,
+  bucket,
+  region,
+  accessKeyId,
+  secretAccessKey,
+  inventory,
+  fetchImpl,
+}) {
   const listed = [];
   let token = '';
   do {
@@ -333,7 +375,9 @@ export async function collectObjects({ endpoint, bucket, region, accessKeyId, se
   }
   const objects = [];
   for (const key of listed) {
-    const url = new URL(`${endpoint.replace(/\/$/, '')}/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`);
+    const url = new URL(
+      `${endpoint.replace(/\/$/, '')}/${bucket}/${key.split('/').map(encodeURIComponent).join('/')}`,
+    );
     const body = await signedText({
       method: 'GET',
       url,
@@ -431,8 +475,14 @@ export async function runNightly(input) {
     throw new Error('Backup encryption key file is missing or too short');
   }
   const secret = readFileSync(keyPath);
-  const required = input.dump.length + input.globals.length + input.objects.reduce((sum, object) => sum + object.body.length, 0);
-  assertFreeBytes(input.freeBytes ?? availableBytes(rootExists(root)), required * 3 + 64 * 1024 * 1024);
+  const required =
+    input.dump.length +
+    input.globals.length +
+    input.objects.reduce((sum, object) => sum + object.body.length, 0);
+  assertFreeBytes(
+    input.freeBytes ?? availableBytes(rootExists(root)),
+    required * 3 + 64 * 1024 * 1024,
+  );
   const release = acquireLock(root);
   const id = input.setId ?? minskSetId(input.now);
   removeIncompleteStaging(root);

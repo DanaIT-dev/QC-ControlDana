@@ -1,5 +1,13 @@
 import { createHash } from 'node:crypto';
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -77,7 +85,10 @@ describe('nightly full backup rotation', () => {
     writeFileSync(join(paths.backup, 'sets', 'do-not-delete.txt'), 'note');
     const second = await backup(paths, '20261216T030000000');
     expect(second.removed).toEqual(['20261215T030000000']);
-    expect(readdirSync(join(paths.backup, 'sets')).sort()).toEqual(['20261216T030000000', 'do-not-delete.txt']);
+    expect(readdirSync(join(paths.backup, 'sets')).sort()).toEqual([
+      '20261216T030000000',
+      'do-not-delete.txt',
+    ]);
     expect(readFileSync(join(paths.parent, 'sgr-pre-keep.dump'), 'utf8')).toBe('historical');
     const restored = readNightlySet(paths.backup, paths.keyFile, '20261216T030000000');
     expect(restored.dump.equals(dump())).toBe(true);
@@ -89,20 +100,25 @@ describe('nightly full backup rotation', () => {
     const paths = workspace();
     await backup(paths, '20261215T030000000');
     await expect(
-      backup(paths, '20261216T030000000', { dump: Buffer.from('not-a-dump'), freeBytes: 1024 * 1024 * 1024 }),
+      backup(paths, '20261216T030000000', {
+        dump: Buffer.from('not-a-dump'),
+        freeBytes: 1024 * 1024 * 1024,
+      }),
     ).rejects.toThrow(/custom-format/);
     expect(readdirSync(join(paths.backup, 'sets'))).toEqual(['20261215T030000000']);
-    expect(readNightlySet(paths.backup, paths.keyFile, '20261215T030000000').dump.equals(dump())).toBe(
-      true,
-    );
+    expect(
+      readNightlySet(paths.backup, paths.keyFile, '20261215T030000000').dump.equals(dump()),
+    ).toBe(true);
   });
 
   it('rejects a missing key, a wrong key, a damaged archive, and a full disk', async () => {
     const paths = workspace();
-    await expect(backup(paths, '20261215T030000000', { keyFile: join(paths.parent, 'missing.key') })).rejects.toThrow(
-      /missing or too short/,
+    await expect(
+      backup(paths, '20261215T030000000', { keyFile: join(paths.parent, 'missing.key') }),
+    ).rejects.toThrow(/missing or too short/);
+    await expect(backup(paths, '20261215T030000000', { freeBytes: 1024 })).rejects.toThrow(
+      /free space/,
     );
-    await expect(backup(paths, '20261215T030000000', { freeBytes: 1024 })).rejects.toThrow(/free space/);
     assertFreeBytes(11, 10);
     expect(() => assertFreeBytes(9, 10)).toThrow(/free space/);
     const created = await backup(paths, '20261215T030000000');
@@ -123,7 +139,9 @@ describe('nightly full backup rotation', () => {
     decryptFile(cipherFile, plainFile, paths.keyFile);
     expect(readFileSync(plainFile).subarray(0, 5).toString()).toBe('PGDMP');
     writeFileSync(join(paths.parent, 'wrong.key'), 'another-backup-key-material');
-    expect(() => decryptFile(cipherFile, join(paths.parent, 'wrong.bin'), join(paths.parent, 'wrong.key'))).toThrow();
+    expect(() =>
+      decryptFile(cipherFile, join(paths.parent, 'wrong.bin'), join(paths.parent, 'wrong.key')),
+    ).toThrow();
   });
 
   it('removes only an interrupted staging directory and keeps the current copy', async () => {
@@ -157,13 +175,17 @@ describe('nightly full backup rotation', () => {
         region: 'us-east-1',
         accessKeyId: 'access',
         secretAccessKey: 'secret-not-logged',
-        inventory: [{ key: 'acts/photo.jpg', sha256: createHash('sha256').update(body).digest('hex') }],
+        inventory: [
+          { key: 'acts/photo.jpg', sha256: createHash('sha256').update(body).digest('hex') },
+        ],
         fetchImpl: async () => {
           throw new Error('storage down');
         },
       }),
     ).rejects.toThrow(/storage down/);
-    expect(readNightlySet(paths.backup, paths.keyFile, '20261215T030000000').objects).toHaveLength(1);
+    expect(readNightlySet(paths.backup, paths.keyFile, '20261215T030000000').objects).toHaveLength(
+      1,
+    );
   });
 
   it('rejects a listed file whose checksum does not match PostgreSQL', async () => {
@@ -179,7 +201,9 @@ describe('nightly full backup rotation', () => {
         fetchImpl: async (url: URL) => {
           const href = String(url);
           if (href.includes('list-type=2')) {
-            return new Response('<ListBucketResult><Contents><Key>acts/photo.jpg</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>');
+            return new Response(
+              '<ListBucketResult><Contents><Key>acts/photo.jpg</Key></Contents><IsTruncated>false</IsTruncated></ListBucketResult>',
+            );
           }
           return new Response(body);
         },

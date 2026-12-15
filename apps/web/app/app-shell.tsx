@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import type { SafeUserProfile } from '@sgr-registry/contracts';
 import { isReadOnlyRole, postLoginPath, satisfiesCapability } from '@sgr-registry/domain';
 import { MenuIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AppNav } from './app-nav';
 import { AppFooter } from '@/components/app-footer';
 import { NotificationBell } from '@/components/notification-bell';
@@ -16,6 +16,10 @@ import { MobileUserBlock, UserMenu } from '@/components/user-menu';
 
 export function AppShell({ user, children }: { user: SafeUserProfile; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const [menuReady, setMenuReady] = useState(false);
+  useEffect(() => {
+    setMenuReady(true);
+  }, []);
   const homeHref = postLoginPath(
     user.role,
     user.mustChangePassword,
@@ -63,6 +67,7 @@ export function AppShell({ user, children }: { user: SafeUserProfile; children: 
                   size="icon"
                   className="xl:hidden"
                   aria-label="Открыть меню"
+                  data-ready={menuReady ? '' : undefined}
                 >
                   <MenuIcon />
                 </Button>
