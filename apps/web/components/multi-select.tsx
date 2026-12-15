@@ -89,7 +89,11 @@ export function MultiSelect({
             <ChevronsUpDownIcon className={controlTriggerIconClasses} />
           </Button>
         </PopoverTrigger>
-        <PopoverContent align="start" className="w-(--radix-popover-trigger-width) p-0">
+        <PopoverContent
+          align="start"
+          className="box-border w-(--radix-popover-trigger-width) max-w-(--radix-popover-trigger-width) min-w-0 overflow-hidden p-0"
+          style={{ width: 'var(--radix-popover-trigger-width)' }}
+        >
           <div className="flex gap-2 border-b p-2">
             <Button
               type="button"
