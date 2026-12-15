@@ -1,19 +1,36 @@
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Inject,
   Injectable,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { loadConfig } from '@sgr-registry/config';
 import {
   changePasswordRequestSchema,
   loginRequestSchema,
+  mfaConfirmSchema,
+  mfaDisableSchema,
+  mfaPasswordSchema,
   type SafeUserProfile,
 } from '@sgr-registry/contracts';
 import {
+  encodeBase32,
+  generateRecoveryCode,
+  generateTotpSecret,
+  hashRecoveryCode,
+  loadProcessKeyring,
+  totpAuthUrl,
+  verifyTotp,
+  type EnvelopeCipher,
+} from '@sgr-registry/database';
+import {
   AUTH_LOGIN_FAILED_MESSAGE,
+  AUTH_MFA_FAILED_MESSAGE,
+  AUTH_MFA_REQUIRED_MESSAGE,
   AUTH_RATE_LIMITED_MESSAGE,
   capabilitiesForRole,
   CAPABILITY_LABELS,
@@ -21,6 +38,7 @@ import {
   normalizeEmail,
   roleLabel,
   type AuthAuditAction,
+  assertAuditPayloadSafe,
   assertPasswordPolicy,
   isSessionExpired,
   redisSessionTtlSeconds,
@@ -28,14 +46,14 @@ import {
 } from '@sgr-registry/domain';
 import type { FastifyRequest } from 'fastify';
 import type { AuthenticatedUser } from './authenticated-user.js';
-import { generateOpaqueToken, hashSessionId } from './crypto.js';
+import { argon2NeedsRehash, generateOpaqueToken, hashSessionId } from './crypto.js';
 import { Argon2PasswordHasher } from './password-hasher.js';
 import { AUTH_PRISMA_CLIENT } from './prisma.tokens.js';
 import type { PrismaClient } from '@sgr-registry/database';
 import { RedisUnavailableError } from './redis.constants.js';
 import { clientIp } from './request-meta.js';
 import { isLoginRateLimited, RedisSessionStore } from './redis-session.store.js';
-import type { StoredSession } from './session-store.js';
+import { toPublicSession, type StoredSession } from './session-store.js';
 import { toJsonValue } from '../common/audit-writer.js';
 
 const DUMMY_PASSWORD_MATERIAL = 'sgr-dummy-verify-material-not-a-user-password';
@@ -135,11 +153,27 @@ export class AuthService {
       throw invalidCredentials();
     }
 
+    await this.requireSecondFactor({
+      userId: user.id,
+      email,
+      ip,
+      requestId,
+      totp: parsed.data.totp,
+      recoveryCode: parsed.data.recoveryCode,
+    });
+
     try {
       await this.sessions.resetLoginFailures(email, ip);
     } catch (error) {
       throw unavailableOrRethrow(error);
     }
+    await this.upgradePasswordHash({
+      userId: user.id,
+      storedHash,
+      password,
+      ip,
+      requestId,
+    });
 
     const sessionId = generateOpaqueToken(32);
     const sessionHash = hashSessionId(sessionId);
@@ -436,6 +470,209 @@ export class AuthService {
     });
   }
 
+  async listSessions(user: AuthenticatedUser): Promise<{
+    sessions: Array<{ id: string; createdAt: string; lastActivityAt: string; current: boolean }>;
+  }> {
+    const rows = await this.sessions.listForUser(user.id);
+    return {
+      sessions: rows.map((row) => toPublicSession(row.session, row.hash, user.sessionHash)),
+    };
+  }
+
+  async revokeSession(
+    user: AuthenticatedUser,
+    sessionRef: string,
+    request: FastifyRequest,
+  ): Promise<{ current: boolean }> {
+    if (!/^[A-Za-z0-9_-]{16,128}$/.test(sessionRef)) {
+      throw new NotFoundException('Сессия не найдена');
+    }
+    const rows = await this.sessions.listForUser(user.id);
+    const match = rows.find(
+      (row) => row.session.publicId === sessionRef || row.hash === sessionRef,
+    );
+    if (!match) {
+      throw new NotFoundException('Сессия не найдена');
+    }
+    await this.sessions.delete(match.hash, user.id);
+    const current = match.hash === user.sessionHash;
+    const config = loadConfig();
+    await this.writeAudit({
+      actorUserId: user.id,
+      action: 'SESSION_REVOKED',
+      entityType: 'SESSION',
+      entityId: user.id,
+      ipAddress: clientIp(request, config.TRUST_PROXY),
+      requestId: requestIdOf(request),
+      newValue: { current },
+    });
+    return { current };
+  }
+
+  async mfaStatus(user: AuthenticatedUser): Promise<{ enabled: boolean }> {
+    const row = await this.prisma.userMfa.findUnique({ where: { userId: user.id } });
+    return { enabled: Boolean(row?.confirmedAt && !row.disabledAt) };
+  }
+
+  async beginMfa(
+    user: AuthenticatedUser,
+    body: unknown,
+    request: FastifyRequest,
+  ): Promise<{ otpauthUrl: string; secret: string }> {
+    this.assertMfaRole(user.role);
+    const parsed = mfaPasswordSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('Некорректные данные');
+    }
+    await this.requireCurrentPassword(user.id, parsed.data.currentPassword);
+    const keyring = this.requireKeyring();
+    const existing = await this.prisma.userMfa.findUnique({ where: { userId: user.id } });
+    if (existing?.confirmedAt && !existing.disabledAt) {
+      throw new BadRequestException('Второй фактор уже включён');
+    }
+    const secret = generateTotpSecret();
+    const secretCipher = keyring.encrypt('totp', secret);
+    const kekId = keyring.currentId('totp');
+    await this.prisma.userMfa.upsert({
+      where: { userId: user.id },
+      create: {
+        userId: user.id,
+        secretCipher,
+        kekId,
+      },
+      update: {
+        secretCipher,
+        kekId,
+        confirmedAt: null,
+        disabledAt: null,
+        lastAcceptedStep: null,
+      },
+    });
+    const config = loadConfig();
+    await this.writeAudit({
+      actorUserId: user.id,
+      action: 'MFA_ENROLLMENT_STARTED',
+      entityType: 'USER',
+      entityId: user.id,
+      ipAddress: clientIp(request, config.TRUST_PROXY),
+      requestId: requestIdOf(request),
+    });
+    return {
+      otpauthUrl: totpAuthUrl({ secret, account: user.email }),
+      secret: encodeBase32(secret),
+    };
+  }
+
+  async confirmMfa(
+    user: AuthenticatedUser,
+    body: unknown,
+    request: FastifyRequest,
+  ): Promise<{ recoveryCodes: string[] }> {
+    this.assertMfaRole(user.role);
+    const parsed = mfaConfirmSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('Некорректные данные');
+    }
+    const row = await this.prisma.userMfa.findUnique({ where: { userId: user.id } });
+    if (!row || (row.confirmedAt && !row.disabledAt)) {
+      throw new BadRequestException('Подключение второго фактора не начато');
+    }
+    const secret = this.decryptTotpSecret(row.secretCipher);
+    const verified = verifyTotp(secret, parsed.data.code, Date.now(), null);
+    if (!verified.ok) {
+      throw new UnauthorizedException(AUTH_MFA_FAILED_MESSAGE);
+    }
+    const recoveryCodes = Array.from({ length: 10 }, () => generateRecoveryCode());
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userMfa.update({
+        where: { userId: user.id },
+        data: { confirmedAt: now, disabledAt: null, lastAcceptedStep: verified.step },
+      });
+      await tx.userRecoveryCode.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.userRecoveryCode.createMany({
+        data: recoveryCodes.map((code) => ({ userId: user.id, codeHash: hashRecoveryCode(code) })),
+      });
+    });
+    const config = loadConfig();
+    await this.writeAudit({
+      actorUserId: user.id,
+      action: 'MFA_ENABLED',
+      entityType: 'USER',
+      entityId: user.id,
+      ipAddress: clientIp(request, config.TRUST_PROXY),
+      requestId: requestIdOf(request),
+      newValue: { recoveryCodeCount: recoveryCodes.length },
+    });
+    return { recoveryCodes };
+  }
+
+  async disableMfa(user: AuthenticatedUser, body: unknown, request: FastifyRequest): Promise<void> {
+    this.assertMfaRole(user.role);
+    const parsed = mfaDisableSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('Некорректные данные');
+    }
+    await this.requireCurrentPassword(user.id, parsed.data.currentPassword);
+    await this.consumeSecondFactor(user.id, parsed.data.code, null);
+    await this.prisma.userMfa.update({
+      where: { userId: user.id },
+      data: { disabledAt: new Date() },
+    });
+    const config = loadConfig();
+    await this.writeAudit({
+      actorUserId: user.id,
+      action: 'MFA_DISABLED',
+      entityType: 'USER',
+      entityId: user.id,
+      ipAddress: clientIp(request, config.TRUST_PROXY),
+      requestId: requestIdOf(request),
+    });
+  }
+
+  async regenerateRecoveryCodes(
+    user: AuthenticatedUser,
+    body: unknown,
+    request: FastifyRequest,
+  ): Promise<{ recoveryCodes: string[] }> {
+    this.assertMfaRole(user.role);
+    const parsed = mfaDisableSchema.safeParse(body);
+    if (!parsed.success) {
+      throw new BadRequestException('Некорректные данные');
+    }
+    await this.requireCurrentPassword(user.id, parsed.data.currentPassword);
+    const row = await this.prisma.userMfa.findUnique({ where: { userId: user.id } });
+    if (!row?.confirmedAt || row.disabledAt) {
+      throw new BadRequestException('Второй фактор не включён');
+    }
+    await this.consumeSecondFactor(user.id, parsed.data.code, row.lastAcceptedStep);
+    const recoveryCodes = Array.from({ length: 10 }, () => generateRecoveryCode());
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      await tx.userRecoveryCode.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      await tx.userRecoveryCode.createMany({
+        data: recoveryCodes.map((code) => ({ userId: user.id, codeHash: hashRecoveryCode(code) })),
+      });
+    });
+    const config = loadConfig();
+    await this.writeAudit({
+      actorUserId: user.id,
+      action: 'MFA_RECOVERY_CODES_REGENERATED',
+      entityType: 'USER',
+      entityId: user.id,
+      ipAddress: clientIp(request, config.TRUST_PROXY),
+      requestId: requestIdOf(request),
+      newValue: { recoveryCodeCount: recoveryCodes.length },
+    });
+    return { recoveryCodes };
+  }
+
   private async getDummyHash(): Promise<string> {
     this.dummyHashPromise ??= this.hasher.hashUnchecked(DUMMY_PASSWORD_MATERIAL);
     return this.dummyHashPromise;
@@ -447,6 +684,7 @@ export class AuthService {
     requestId: string | null;
     actorUserId: string | null;
     entityId: string;
+    action?: 'LOGIN_FAILED' | 'LOGIN_MFA_FAILED';
   }): Promise<void> {
     const config = loadConfig();
     try {
@@ -463,7 +701,7 @@ export class AuthService {
 
     await this.writeAudit({
       actorUserId: input.actorUserId,
-      action: 'LOGIN_FAILED',
+      action: input.action ?? 'LOGIN_FAILED',
       entityType: 'USER',
       entityId: input.entityId,
       ipAddress: input.ip,
@@ -481,6 +719,7 @@ export class AuthService {
     requestId: string | null;
     newValue?: Record<string, unknown>;
   }): Promise<void> {
+    assertAuditPayloadSafe(input.newValue);
     await this.prisma.auditLog.create({
       data: {
         actorUserId: input.actorUserId,
@@ -493,6 +732,169 @@ export class AuthService {
         occurredAt: new Date(),
       },
     });
+  }
+
+  private async requireSecondFactor(input: {
+    userId: string;
+    email: string;
+    ip: string;
+    requestId: string | null;
+    totp?: string;
+    recoveryCode?: string;
+  }): Promise<void> {
+    const row = await this.prisma.userMfa.findUnique({ where: { userId: input.userId } });
+    if (!row?.confirmedAt || row.disabledAt) {
+      return;
+    }
+    if (!input.totp && !input.recoveryCode) {
+      await this.recordFailedLogin({
+        email: input.email,
+        ip: input.ip,
+        requestId: input.requestId,
+        actorUserId: input.userId,
+        entityId: input.userId,
+        action: 'LOGIN_MFA_FAILED',
+      });
+      throw new UnauthorizedException(AUTH_MFA_REQUIRED_MESSAGE);
+    }
+    await this.consumeSecondFactor(
+      input.userId,
+      input.totp ?? input.recoveryCode ?? '',
+      row.lastAcceptedStep,
+      {
+        email: input.email,
+        ip: input.ip,
+        requestId: input.requestId,
+      },
+    );
+  }
+
+  private async consumeSecondFactor(
+    userId: string,
+    code: string,
+    lastAcceptedStep: number | null,
+    audit?: { email: string; ip: string; requestId: string | null },
+  ): Promise<void> {
+    const row = await this.prisma.userMfa.findUnique({ where: { userId } });
+    if (!row?.confirmedAt || row.disabledAt) {
+      throw new BadRequestException('Второй фактор не включён');
+    }
+    if (/^\d{6}$/.test(code)) {
+      const secret = this.decryptTotpSecret(row.secretCipher);
+      const verified = verifyTotp(secret, code, Date.now(), lastAcceptedStep);
+      if (!verified.ok) {
+        if (audit) {
+          await this.recordFailedLogin({
+            email: audit.email,
+            ip: audit.ip,
+            requestId: audit.requestId,
+            actorUserId: userId,
+            entityId: userId,
+            action: 'LOGIN_MFA_FAILED',
+          });
+        }
+        throw new UnauthorizedException(AUTH_MFA_FAILED_MESSAGE);
+      }
+      await this.prisma.userMfa.update({
+        where: { userId },
+        data: { lastAcceptedStep: verified.step },
+      });
+      return;
+    }
+    const match = await this.prisma.userRecoveryCode.findFirst({
+      where: { userId, codeHash: hashRecoveryCode(code), usedAt: null },
+    });
+    if (!match) {
+      if (audit) {
+        await this.recordFailedLogin({
+          email: audit.email,
+          ip: audit.ip,
+          requestId: audit.requestId,
+          actorUserId: userId,
+          entityId: userId,
+          action: 'LOGIN_MFA_FAILED',
+        });
+      }
+      throw new UnauthorizedException(AUTH_MFA_FAILED_MESSAGE);
+    }
+    await this.prisma.userRecoveryCode.update({
+      where: { id: match.id },
+      data: { usedAt: new Date() },
+    });
+  }
+
+  private async upgradePasswordHash(input: {
+    userId: string;
+    storedHash: string;
+    password: string;
+    ip: string;
+    requestId: string | null;
+  }): Promise<void> {
+    const config = loadConfig();
+    if (
+      !argon2NeedsRehash(input.storedHash, {
+        memoryCost: config.ARGON2_MEMORY_COST,
+        timeCost: config.ARGON2_TIME_COST,
+      })
+    ) {
+      return;
+    }
+    try {
+      const passwordHash = await this.hasher.hashUnchecked(input.password);
+      await this.prisma.userCredential.update({
+        where: { userId: input.userId },
+        data: { passwordHash },
+      });
+      await this.writeAudit({
+        actorUserId: input.userId,
+        action: 'PASSWORD_HASH_UPGRADED',
+        entityType: 'USER',
+        entityId: input.userId,
+        ipAddress: input.ip,
+        requestId: input.requestId,
+        newValue: { upgraded: true },
+      });
+    } catch {
+      // A failed hash upgrade must not block a proven login or rewrite the password.
+    }
+  }
+
+  private assertMfaRole(role: string): void {
+    if (role !== 'ADMIN' && role !== 'SUPER_ADMIN') {
+      throw new ForbiddenException('Подключение второго фактора доступно администратору');
+    }
+  }
+
+  private async requireCurrentPassword(userId: string, currentPassword: string): Promise<void> {
+    const credential = await this.prisma.userCredential.findUnique({ where: { userId } });
+    const matches = credential
+      ? await this.hasher.verify(credential.passwordHash, currentPassword)
+      : false;
+    if (!matches) {
+      throw new UnauthorizedException('Неверный пароль');
+    }
+  }
+
+  private requireKeyring(): EnvelopeCipher {
+    const keyring = loadProcessKeyring();
+    if (!keyring) {
+      throw new HttpException('Второй фактор временно недоступен', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    try {
+      keyring.currentId('totp');
+    } catch {
+      throw new HttpException('Второй фактор временно недоступен', HttpStatus.SERVICE_UNAVAILABLE);
+    }
+    return keyring;
+  }
+
+  private decryptTotpSecret(secretCipher: string): Buffer {
+    const keyring = this.requireKeyring();
+    try {
+      return keyring.decrypt(secretCipher);
+    } catch {
+      throw new HttpException('Второй фактор временно недоступен', HttpStatus.SERVICE_UNAVAILABLE);
+    }
   }
 }
 
@@ -601,6 +1003,7 @@ function buildStoredSession(input: {
   lastActivityAt: Date;
   idleTimeoutSeconds: number;
   absoluteLifetimeSeconds: number;
+  publicId?: string;
 }): { session: StoredSession; ttlSeconds: number } {
   const ttlSeconds = redisSessionTtlSeconds({
     createdAtMs: input.createdAt.getTime(),
@@ -621,6 +1024,7 @@ function buildStoredSession(input: {
         input.createdAt,
         input.absoluteLifetimeSeconds,
       ).toISOString(),
+      publicId: input.publicId ?? generateOpaqueToken(16),
     },
   };
 }
@@ -643,5 +1047,6 @@ function touchStoredSession(
     lastActivityAt: now,
     idleTimeoutSeconds: config.SESSION_IDLE_TIMEOUT_SECONDS,
     absoluteLifetimeSeconds: config.SESSION_ABSOLUTE_LIFETIME_SECONDS,
+    publicId: session.publicId,
   });
 }

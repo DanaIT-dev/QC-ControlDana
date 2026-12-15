@@ -1,5 +1,16 @@
 import { loadConfig } from '@sgr-registry/config';
-import { Prisma, type PrismaClient, withWorkerDbContext } from '@sgr-registry/database';
+import {
+  Prisma,
+  contentKekId,
+  decryptContent,
+  encryptContent,
+  isEncryptedContent,
+  loadProcessKeyring,
+  readStreamLimited,
+  sha256Buffer,
+  type PrismaClient,
+  withWorkerDbContext,
+} from '@sgr-registry/database';
 import { isScanTerminal, shouldFailScan } from '@sgr-registry/domain';
 import { notifyAttachmentScan, OutboxWriter, toJsonValue, writeAuditLog } from '@sgr-registry/jobs';
 import type { Job } from 'bullmq';
@@ -66,20 +77,80 @@ async function scanAttachment(
     return;
   }
 
+  let ciphertextStored = false;
   try {
     const object = await deps.store.getStream(attachment.objectKey);
     const body = object.Body;
     if (!body) {
       throw new Error('empty object body');
     }
-    const stream =
-      body instanceof Readable
-        ? body
-        : Readable.fromWeb(
-            (body as { transformToWebStream: () => ReadableStream }).transformToWebStream(),
-          );
+    const encryptionOn = config.ATTACHMENT_CONTENT_ENCRYPTION === 'on';
+    let stream: Readable;
+    let contentEncryption: string | undefined;
+    let replacement: Buffer | null = null;
+    if (encryptionOn || attachment.contentEncryption) {
+      const keyring = loadProcessKeyring();
+      if (!keyring) {
+        await inWorkerTx(() =>
+          deps.prisma.attachment.update({
+            where: { id: attachmentId },
+            data: { status: 'PENDING_SCAN', failureCode: 'KEYRING_MISSING' },
+          }),
+        );
+        return;
+      }
+      const source =
+        body instanceof Readable
+          ? body
+          : Readable.fromWeb(
+              (body as { transformToWebStream: () => ReadableStream }).transformToWebStream(),
+            );
+      const bytes = await readStreamLimited(source, config.ATTACHMENT_MAX_BYTES + 4096);
+      let plaintext: Buffer;
+      try {
+        plaintext = isEncryptedContent(bytes) ? decryptContent(keyring, bytes) : bytes;
+      } catch {
+        await inWorkerTx(() =>
+          deps.prisma.attachment.update({
+            where: { id: attachmentId },
+            data: { status: 'SCAN_FAILED', failureCode: 'DECRYPT_FAILED' },
+          }),
+        );
+        return;
+      }
+      if (attachment.sha256 !== 'pending' && sha256Buffer(plaintext) !== attachment.sha256) {
+        await inWorkerTx(() =>
+          deps.prisma.attachment.update({
+            where: { id: attachmentId },
+            data: { status: 'SCAN_FAILED', failureCode: 'CHECKSUM_MISMATCH' },
+          }),
+        );
+        return;
+      }
+      stream = Readable.from(plaintext);
+      if (encryptionOn && !isEncryptedContent(bytes)) {
+        replacement = encryptContent(keyring, plaintext);
+        if (!decryptContent(keyring, replacement).equals(plaintext)) {
+          throw new Error('attachment encryption round-trip failed');
+        }
+        contentEncryption = contentKekId(keyring);
+      } else if (isEncryptedContent(bytes)) {
+        contentEncryption = attachment.contentEncryption ?? contentKekId(keyring);
+      }
+    } else {
+      stream =
+        body instanceof Readable
+          ? body
+          : Readable.fromWeb(
+              (body as { transformToWebStream: () => ReadableStream }).transformToWebStream(),
+            );
+    }
     const result = await clamd.scanStream(stream);
     if (result.clean) {
+      if (replacement && attachment.objectKey) {
+        await deps.store.putBytes(attachment.objectKey, replacement, 'application/octet-stream');
+        ciphertextStored = true;
+      }
       const ids = await inWorkerTx(() =>
         finishScan(deps, attachment, {
           type: 'ATTACHMENT_READY',
@@ -90,8 +161,9 @@ async function scanAttachment(
             scanEngine: result.engine,
             scanSignature: null,
             failureCode: null,
+            ...(contentEncryption ? { contentEncryption } : {}),
           },
-          audit: { status: 'READY' },
+          audit: { status: 'READY', encrypted: Boolean(contentEncryption) },
         }),
       );
       await deps.outboxWriter.enqueue(ids);
@@ -115,6 +187,15 @@ async function scanAttachment(
     await deps.outboxWriter.enqueue(rejectedIds);
     await deps.store.deleteExact(attachment.objectKey);
   } catch (error) {
+    if (ciphertextStored) {
+      await inWorkerTx(() =>
+        deps.prisma.attachment.update({
+          where: { id: attachmentId },
+          data: { status: 'PENDING_SCAN', failureCode: 'ENCRYPT_COMMIT_FAILED' },
+        }),
+      );
+      throw error;
+    }
     if (shouldFailScan(attempt)) {
       const failedIds = await inWorkerTx(() =>
         finishScan(deps, attachment, {

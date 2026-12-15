@@ -2,6 +2,8 @@
 
 import {
   AUTH_LOGIN_FAILED_MESSAGE,
+  AUTH_MFA_FAILED_MESSAGE,
+  AUTH_MFA_REQUIRED_MESSAGE,
   AUTH_RATE_LIMITED_MESSAGE,
   postLoginPath,
 } from '@sgr-registry/domain';
@@ -15,9 +17,11 @@ import { Label } from '@/components/ui/label';
 export function LoginForm() {
   const emailId = useId();
   const passwordId = useId();
+  const totpId = useId();
   const errorId = useId();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [totp, setTotp] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
@@ -39,11 +43,12 @@ export function LoginForm() {
     setPending(true);
     setError(null);
     try {
+      const code = totp.trim();
       const response = await fetch('/api/auth/login', {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify(code ? { email, password, totp: code } : { email, password }),
       });
       if (response.status === 429) {
         setPassword('');
@@ -52,8 +57,16 @@ export function LoginForm() {
         return;
       }
       if (!response.ok) {
-        setPassword('');
-        setError(AUTH_LOGIN_FAILED_MESSAGE);
+        const payload = (await response.json().catch(() => null)) as { message?: unknown } | null;
+        const message =
+          payload?.message === AUTH_MFA_REQUIRED_MESSAGE ||
+          payload?.message === AUTH_MFA_FAILED_MESSAGE
+            ? payload.message
+            : AUTH_LOGIN_FAILED_MESSAGE;
+        if (message === AUTH_LOGIN_FAILED_MESSAGE) {
+          setPassword('');
+        }
+        setError(message);
         setPending(false);
         return;
       }
@@ -120,6 +133,19 @@ export function LoginForm() {
             {showPassword ? <EyeOffIcon /> : <EyeIcon />}
           </Button>
         </div>
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor={totpId}>Код подтверждения</Label>
+        <Input
+          id={totpId}
+          name="totp"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          value={totp}
+          onChange={(event) => setTotp(event.target.value)}
+          disabled={pending}
+          maxLength={6}
+        />
       </div>
       {error ? (
         <Alert id={errorId} variant="destructive" className="form-error">

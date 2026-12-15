@@ -8,6 +8,8 @@ describe('log redaction', () => {
       'redis://sgr_api:prod-redis-api-not-dev@redis:6379/0',
       '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$hash',
       'session-id=opaque-session-token',
+      'user alexey.viktorov@example.sgr.local phone +375291112233',
+      'otpauth://totp/QC.Dana:user?secret=AAAA',
     ].join(' ');
     const redacted = redactLogText(raw);
     expect(redacted).not.toContain('sgr-app-production-secret');
@@ -16,5 +18,10 @@ describe('log redaction', () => {
     expect(redacted).not.toContain('opaque-session-token');
     expect(redacted).toContain('postgresql://[redacted]');
     expect(redacted).toContain('redis://[redacted]');
+    expect(redacted).not.toContain('example.sgr.local');
+    expect(redacted).not.toContain('+375291112233');
+    expect(redacted).not.toContain('otpauth://');
+    expect(redacted).toContain('[redacted-email]');
+    expect(redacted).toContain('[redacted-phone]');
   });
 });

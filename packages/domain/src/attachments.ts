@@ -604,6 +604,7 @@ export const ATTACHMENT_AUDIT_ACTIONS = [
   'ATTACHMENT_REJECTED',
   'ATTACHMENT_SCAN_FAILED',
   'ATTACHMENT_ARCHIVED',
+  'ATTACHMENT_DOWNLOADED',
 ] as const;
 
 export type AttachmentAuditAction = (typeof ATTACHMENT_AUDIT_ACTIONS)[number];

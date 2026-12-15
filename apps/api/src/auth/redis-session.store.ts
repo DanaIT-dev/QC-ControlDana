@@ -91,6 +91,41 @@ export class RedisSessionStore implements SessionStore {
     }
   }
 
+  async listForUser(userId: string): Promise<Array<{ hash: string; session: StoredSession }>> {
+    const config = loadConfig();
+    const prefix = config.REDIS_KEY_PREFIX;
+    try {
+      const hashes = await this.redis.smembers(userSessionsKey(prefix, userId));
+      if (hashes.length === 0) {
+        return [];
+      }
+      const pipeline = this.redis.pipeline();
+      for (const hash of hashes) {
+        pipeline.get(sessionKey(prefix, hash));
+      }
+      const result = await pipeline.exec();
+      const sessions: Array<{ hash: string; session: StoredSession }> = [];
+      const stale: string[] = [];
+      hashes.forEach((hash, index) => {
+        const raw = result?.[index]?.[1];
+        if (typeof raw !== 'string') {
+          stale.push(hash);
+          return;
+        }
+        sessions.push({ hash, session: JSON.parse(raw) as StoredSession });
+      });
+      if (stale.length > 0) {
+        await this.redis.srem(userSessionsKey(prefix, userId), ...stale);
+      }
+      return sessions;
+    } catch (error) {
+      if (error instanceof RedisUnavailableError) {
+        throw error;
+      }
+      throw new RedisUnavailableError();
+    }
+  }
+
   async deleteAllForUser(userId: string): Promise<void> {
     const config = loadConfig();
     const prefix = config.REDIS_KEY_PREFIX;

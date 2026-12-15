@@ -5,6 +5,20 @@ export interface StoredSession {
   createdAt: string;
   lastActivityAt: string;
   absoluteExpiresAt: string;
+  publicId?: string;
+}
+
+export function toPublicSession(
+  session: StoredSession,
+  hash: string,
+  currentHash: string,
+): { id: string; createdAt: string; lastActivityAt: string; current: boolean } {
+  return {
+    id: session.publicId ?? hash,
+    createdAt: session.createdAt,
+    lastActivityAt: session.lastActivityAt,
+    current: hash === currentHash,
+  };
 }
 
 export interface LoginRateLimitState {
