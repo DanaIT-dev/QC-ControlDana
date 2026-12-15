@@ -1,4 +1,15 @@
-import { Controller, Get, HttpCode, Inject, Post, Req, Res, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Inject,
+  Param,
+  Post,
+  Req,
+  Res,
+  UseGuards,
+} from '@nestjs/common';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { loadConfig } from '@sgr-registry/config';
 import type { AuthenticatedUser } from './authenticated-user.js';
@@ -89,5 +100,74 @@ export class AuthController {
     await this.authService.logoutAll(user, request);
     clearSessionCookie(reply, sessionCookieSecure(loadConfig().NODE_ENV));
     return { ok: true };
+  }
+
+  @Get('sessions')
+  @UseGuards(AuthenticationGuard)
+  listSessions(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.listSessions(user);
+  }
+
+  @Delete('sessions/:sessionId')
+  @HttpCode(200)
+  @UseGuards(BrowserOriginGuard, AuthenticationGuard, CsrfGuard)
+  async revokeSession(
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('sessionId') sessionId: string,
+    @Req() request: FastifyRequest,
+    @Res({ passthrough: true }) reply: FastifyReply,
+  ): Promise<{ ok: true }> {
+    const result = await this.authService.revokeSession(user, sessionId, request);
+    if (result.current) {
+      clearSessionCookie(reply, sessionCookieSecure(loadConfig().NODE_ENV));
+    }
+    return { ok: true };
+  }
+
+  @Get('mfa')
+  @UseGuards(AuthenticationGuard)
+  mfaStatus(@CurrentUser() user: AuthenticatedUser) {
+    return this.authService.mfaStatus(user);
+  }
+
+  @Post('mfa/setup')
+  @HttpCode(200)
+  @UseGuards(BrowserOriginGuard, AuthenticationGuard, CsrfGuard)
+  beginMfa(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: FastifyRequest,
+  ): Promise<{ otpauthUrl: string; secret: string }> {
+    return this.authService.beginMfa(user, request.body, request);
+  }
+
+  @Post('mfa/confirm')
+  @HttpCode(200)
+  @UseGuards(BrowserOriginGuard, AuthenticationGuard, CsrfGuard)
+  confirmMfa(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: FastifyRequest,
+  ): Promise<{ recoveryCodes: string[] }> {
+    return this.authService.confirmMfa(user, request.body, request);
+  }
+
+  @Post('mfa/disable')
+  @HttpCode(200)
+  @UseGuards(BrowserOriginGuard, AuthenticationGuard, CsrfGuard)
+  async disableMfa(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: FastifyRequest,
+  ): Promise<{ ok: true }> {
+    await this.authService.disableMfa(user, request.body, request);
+    return { ok: true };
+  }
+
+  @Post('mfa/recovery-codes')
+  @HttpCode(200)
+  @UseGuards(BrowserOriginGuard, AuthenticationGuard, CsrfGuard)
+  regenerateRecoveryCodes(
+    @CurrentUser() user: AuthenticatedUser,
+    @Req() request: FastifyRequest,
+  ): Promise<{ recoveryCodes: string[] }> {
+    return this.authService.regenerateRecoveryCodes(user, request.body, request);
   }
 }

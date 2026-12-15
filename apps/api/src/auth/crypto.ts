@@ -34,6 +34,17 @@ export async function hashPassword(
   });
 }
 
+export function argon2NeedsRehash(
+  hash: string,
+  options: { memoryCost: number; timeCost: number },
+): boolean {
+  const match = /^\$argon2id\$v=19\$m=(\d+),t=(\d+),p=1\$/.exec(hash);
+  if (!match) {
+    return false;
+  }
+  return Number(match[1]) !== options.memoryCost || Number(match[2]) !== options.timeCost;
+}
+
 export async function verifyPassword(hash: string, password: string): Promise<boolean> {
   try {
     return await argon2.verify(hash, password);

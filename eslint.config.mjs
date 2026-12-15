@@ -18,6 +18,16 @@ export default [
   },
   ...sgrRegistryConfig,
   {
+    files: ['infra/backup/**/*.mjs'],
+    languageOptions: {
+      globals: {
+        Buffer: 'readonly',
+        URL: 'readonly',
+        process: 'readonly',
+      },
+    },
+  },
+  {
     files: ['apps/web/**/*.{ts,tsx}'],
     rules: {
       '@typescript-eslint/no-unused-vars': [

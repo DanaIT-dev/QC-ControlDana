@@ -143,6 +143,7 @@ test.describe('registry filter toolbar alignment', () => {
     for (const viewport of viewports) {
       await page.setViewportSize({ width: viewport.width, height: viewport.height });
       await page.goto('/registry');
+      await page.evaluate(() => document.fonts.ready);
       if (viewport.sheet) {
         await page.getByRole('button', { name: /Фильтры/ }).click();
         await expect(page.getByRole('heading', { name: 'Фильтры' })).toBeVisible();
@@ -152,9 +153,13 @@ test.describe('registry filter toolbar alignment', () => {
       await status.click();
       const popover = page.locator('[data-slot="popover-content"]').last();
       await expect(popover).toBeVisible();
-      const triggerBox = await box(status);
-      const popoverBox = await box(popover);
-      expect(Math.abs(popoverBox.width - triggerBox.width)).toBeLessThanOrEqual(1);
+      await expect
+        .poll(async () => {
+          const triggerBox = await box(status);
+          const popoverBox = await box(popover);
+          return Math.abs(popoverBox.width - triggerBox.width);
+        })
+        .toBeLessThanOrEqual(1);
 
       const check = popover.locator('[data-slot="option-check"]').first();
       const option = popover.getByRole('option').first();

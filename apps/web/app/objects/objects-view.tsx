@@ -443,10 +443,12 @@ export function ObjectsView({
           }}
         />
       ) : null}
-      {editTarget && data?.canEdit ? (
+      {/* A new directory query has no data until it resolves. Unmounting the
+          editor in that gap drops the typed dates, and the next save clears them. */}
+      {editTarget && (data === undefined || data.canEdit) ? (
         <EditPropertyObjectDialog
           csrfToken={csrfToken}
-          engineers={data.createEngineerOptions}
+          engineers={data?.createEngineerOptions ?? []}
           target={{
             id: editTarget.id,
             version: editTarget.version,

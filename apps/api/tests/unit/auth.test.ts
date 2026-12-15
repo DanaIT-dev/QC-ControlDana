@@ -6,6 +6,7 @@ import type { ExecutionContext } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import {
   AUTH_LOGIN_FAILED_MESSAGE,
+  AUTH_MFA_REQUIRED_MESSAGE,
   capabilitiesForRole,
   isPasswordPolicySatisfied,
   PasswordPolicyError,
@@ -27,7 +28,11 @@ import { RedisUnavailableError } from '../../src/auth/redis.constants';
 import { nextLoginFailureState } from '../../src/auth/redis-session.store';
 import { RolesGuard } from '../../src/auth/roles.guard';
 import type { AuthenticatedUser } from '../../src/auth/authenticated-user';
-import type { SessionStore, StoredSession } from '../../src/auth/session-store';
+import {
+  toPublicSession,
+  type SessionStore,
+  type StoredSession,
+} from '../../src/auth/session-store';
 
 const argonOptions = { memoryCost: 4096, timeCost: 1 };
 
@@ -68,6 +73,28 @@ describe('Argon2id', () => {
   it('rejects an incorrect password', async () => {
     const hash = await hashArgon2id('Dana-SGR-Demo-2026!', argonOptions);
     expect(await verifyPassword(hash, 'Wrong-Password-2026!')).toBe(false);
+  });
+});
+
+describe('session list', () => {
+  it('does not expose the csrf token', () => {
+    const session: StoredSession = {
+      userId: 'user-1',
+      sessionVersion: 1,
+      csrfToken: 'csrf-secret',
+      createdAt: '2026-12-15T00:00:00.000Z',
+      lastActivityAt: '2026-12-15T01:00:00.000Z',
+      absoluteExpiresAt: '2026-12-22T00:00:00.000Z',
+      publicId: 'public-session',
+    };
+    const listed = toPublicSession(session, 'a'.repeat(64), 'b'.repeat(64));
+    expect(listed).toEqual({
+      id: 'public-session',
+      createdAt: session.createdAt,
+      lastActivityAt: session.lastActivityAt,
+      current: false,
+    });
+    expect(JSON.stringify(listed)).not.toContain('csrf-secret');
   });
 });
 
@@ -210,7 +237,7 @@ describe('AuthService login secrets and dummy verify', () => {
     };
     const prisma = {
       user: { findUnique: vi.fn().mockResolvedValue(null) },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
+      $executeRaw: vi.fn().mockResolvedValue(1),
     };
     const service = new AuthService(prisma as never, sessions as never, hasher as never);
     const request = { headers: { 'x-request-id': 'req-1' }, ip: '127.0.0.1', socket: {} };
@@ -224,12 +251,65 @@ describe('AuthService login secrets and dummy verify', () => {
 
     expect(hasher.verify).toHaveBeenCalledWith('dummy-hash', 'Dana-SGR-Demo-2026!');
     expect(sessions.incrementLoginFailures).toHaveBeenCalled();
-    const audit = prisma.auditLog.create.mock.calls[0]?.[0]?.data as {
-      action: string;
-      newValue: Record<string, unknown>;
+    const auditValues = prisma.$executeRaw.mock.calls[0]?.slice(1) ?? [];
+    expect(auditValues).toContain('LOGIN_FAILED');
+    expect(JSON.stringify(auditValues)).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!|sessionId/);
+  });
+
+  it('does not open a session when a confirmed second factor has no code', async () => {
+    const sessions: SessionStore = {
+      save: vi.fn(),
+      get: vi.fn(),
+      delete: vi.fn(),
+      deleteAllForUser: vi.fn(),
+      peekLoginFailures: vi.fn().mockResolvedValue({ emailCount: 0, ipCount: 0 }),
+      incrementLoginFailures: vi
+        .fn()
+        .mockResolvedValue({ count: 1, ttlSeconds: 30, limited: false }),
+      resetLoginFailures: vi.fn(),
     };
-    expect(audit.action).toBe('LOGIN_FAILED');
-    expect(JSON.stringify(audit)).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!|sessionId/);
+    const prisma = {
+      user: {
+        findUnique: vi.fn().mockResolvedValue({
+          id: '11111111-1111-4111-8111-111111111111',
+          email: 'admin@example.sgr.local',
+          status: 'ACTIVE',
+          role: 'ADMIN',
+          fullName: 'Admin',
+          sessionVersion: 1,
+          mustChangePassword: false,
+          credentials: { passwordHash: '$argon2id$v=19$m=19456,t=2,p=1$c2FsdA$hash' },
+        }),
+      },
+      userMfa: {
+        findUnique: vi.fn().mockResolvedValue({
+          confirmedAt: new Date('2026-12-01T00:00:00.000Z'),
+          disabledAt: null,
+          lastAcceptedStep: null,
+          secretCipher: 'sgr1.totp.totp-1.ciphertext',
+        }),
+      },
+      $executeRaw: vi.fn().mockResolvedValue(1),
+      $transaction: vi.fn(async (callback: (tx: { $executeRaw: typeof vi.fn }) => Promise<void>) =>
+        callback({ $executeRaw: vi.fn().mockResolvedValue(1) }),
+      ),
+    };
+    const hasher = {
+      hash: vi.fn(),
+      hashUnchecked: vi.fn(),
+      verify: vi.fn().mockResolvedValue(true),
+    };
+    const service = new AuthService(prisma as never, sessions as never, hasher as never);
+    await expect(
+      service.login({ email: 'admin@example.sgr.local', password: 'Dana-SGR-Demo-2026!' }, {
+        headers: { 'x-request-id': 'req-mfa' },
+        ip: '127.0.0.1',
+        socket: {},
+      } as never),
+    ).rejects.toMatchObject({ message: AUTH_MFA_REQUIRED_MESSAGE });
+    expect(sessions.save).not.toHaveBeenCalled();
+    expect(sessions.resetLoginFailures).not.toHaveBeenCalled();
+    expect(JSON.stringify(prisma.$transaction.mock.calls)).not.toContain('Dana-SGR-Demo-2026!');
   });
 
   it('fails closed when the session store is unavailable', async () => {

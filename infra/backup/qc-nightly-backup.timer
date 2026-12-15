@@ -1,0 +1,11 @@
+[Unit]
+Description=QC.Dana nightly full backup at 03:00 Europe/Minsk
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 Europe/Minsk
+Persistent=true
+AccuracySec=1min
+Unit=qc-nightly-backup.service
+
+[Install]
+WantedBy=timers.target

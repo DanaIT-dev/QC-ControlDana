@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { decryptFile, encryptFile, sha256File } from '../../src/backup-archive';
+import { backupKeyIdOf, decryptFile, encryptFile, sha256File } from '../../src/backup-archive';
 
 const MAGIC_LENGTH = 6;
 const SALT_LENGTH = 16;
@@ -83,5 +83,30 @@ describe('backup archive encryption', () => {
     const wrongOutput = join(root, 'wrong.txt');
     expect(() => decryptFile(first, wrongOutput, otherKey)).toThrow();
     expect(existsSync(wrongOutput)).toBe(false);
+  });
+
+  it('records a key id without putting the key in the archive', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'sgr-backup-archive-'));
+    directories.push(root);
+    const { mkdir } = await import('node:fs/promises');
+    const keyDirectory = join(root, 'keys');
+    const backupDirectory = join(root, 'backups');
+    await mkdir(keyDirectory);
+    await mkdir(backupDirectory);
+    const keyFile = join(keyDirectory, 'backup.key');
+    await writeFile(keyFile, 'backup-key-material-not-in-git');
+    await writeFile(join(root, 'plain.txt'), 'restore-me');
+    const cipher = join(backupDirectory, 'versioned.enc');
+    encryptFile(join(root, 'plain.txt'), cipher, keyFile, 'backup-2026');
+    const bytes = await readFile(cipher);
+    expect(bytes.subarray(0, MAGIC_LENGTH).toString('utf8')).toBe('SGRB2\0');
+    expect(backupKeyIdOf(bytes)).toBe('backup-2026');
+    expect(bytes.includes(Buffer.from('backup-key-material-not-in-git'))).toBe(false);
+    const restored = join(root, 'restored.txt');
+    decryptFile(cipher, restored, keyFile);
+    expect(await readFile(restored, 'utf8')).toBe('restore-me');
+    bytes[bytes.length - 1] ^= 0xff;
+    await writeFile(cipher, bytes);
+    expect(() => decryptFile(cipher, join(root, 'bad.txt'), keyFile)).toThrow();
   });
 });

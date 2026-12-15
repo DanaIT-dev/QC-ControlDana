@@ -1545,6 +1545,7 @@ export class OperationsService {
             requestId: created.id,
             initiatorUserId: user.id,
             initiatorName: actorName,
+            actorRole: user.role,
           }),
         });
         const outboxIds = await notifyActClosureRequest(this.outboxWriter, tx, {
@@ -1680,6 +1681,7 @@ export class OperationsService {
             initiatorName: closureRequest.requestedByName,
             decidedByUserId: user.id,
             decidedByName: actorName,
+            actorRole: user.role,
           }),
         });
         const outboxIds = [
@@ -1734,6 +1736,7 @@ export class OperationsService {
           initiatorName: closureRequest.requestedByName,
           decidedByUserId: user.id,
           decidedByName: actorName,
+          actorRole: user.role,
         }),
       });
       closed.outboxIds.push(
@@ -3143,6 +3146,7 @@ export class OperationsService {
         closureMethod: 'WITHOUT_INSPECTION',
         closedByUserId: input.user.id,
         closedByName: actorName,
+        actorRole: input.user.role,
         initiatorUserId: input.initiator?.userId ?? null,
         initiatorName: input.initiator?.name ?? null,
         unfinished: unfinished.length,

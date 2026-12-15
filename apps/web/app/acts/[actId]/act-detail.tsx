@@ -196,7 +196,7 @@ export function ActDetailView({ actId, user }: { actId: string; user: SafeUserPr
             <CardTitle className="text-lg">Ожидает согласования закрытия без проверки</CardTitle>
           </CardHeader>
           <CardContent className="grid gap-2 text-sm">
-            <p>Инициатор: {act.closureRequest.requestedByName}</p>
+            <p>Запросил закрытие: {act.closureRequest.requestedByName}</p>
             <p>Время запроса: {formatTimestamp(act.closureRequest.requestedAt)}</p>
             <p>Причина: {act.closureRequest.reason}</p>
             <p>
@@ -232,11 +232,12 @@ export function ActDetailView({ actId, user }: { actId: string; user: SafeUserPr
           <CardContent className="grid gap-2 text-sm">
             {act.closureRequest?.status === 'APPROVED' ? (
               <>
-                <p>Инициатор: {act.closureRequest.requestedByName}</p>
-                <p>Закрытие подтвердил: {act.closureRequest.decidedByName ?? '—'}</p>
+                <p>Акт закрыт без проверки</p>
+                <p>Запросил закрытие: {act.closureRequest.requestedByName}</p>
+                <p>Согласовал закрытие: {act.closureRequest.decidedByName ?? '—'}</p>
                 <p>Дата запроса: {formatTimestamp(act.closureRequest.requestedAt)}</p>
                 <p>
-                  Дата закрытия:{' '}
+                  Дата и время закрытия:{' '}
                   {act.closedWithoutInspectionAt
                     ? formatTimestamp(act.closedWithoutInspectionAt)
                     : '—'}
@@ -245,9 +246,10 @@ export function ActDetailView({ actId, user }: { actId: string; user: SafeUserPr
               </>
             ) : (
               <>
+                <p>Акт закрыт без проверки</p>
                 <p>Закрыл: {act.closedWithoutInspectionByName ?? '—'}</p>
                 <p>
-                  Дата:{' '}
+                  Дата и время закрытия:{' '}
                   {act.closedWithoutInspectionAt
                     ? formatTimestamp(act.closedWithoutInspectionAt)
                     : '—'}

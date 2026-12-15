@@ -384,7 +384,19 @@ test.describe('synthetic imported acts', () => {
     await login(page, ACCOUNTS.admin);
     await page.getByLabel('Поиск').fill(SYNTHETIC_UNMATCHED_ENGINEER);
     await page.getByLabel('Поиск').press('Enter');
-    await openFirstVisibleAct(page);
+    await expect(page).toHaveURL(/[?&]search=/);
+    const match = page
+      .locator('.registry-row, .defect-card')
+      .filter({ hasText: SYNTHETIC_UNMATCHED_ENGINEER })
+      .first();
+    await expect(match).toBeVisible();
+    const openCard = match.getByRole('button', { name: 'Открыть' });
+    if ((await openCard.count()) > 0) {
+      await openCard.click();
+    } else {
+      await match.locator('a[href^="/acts/"]').click();
+    }
+    await expect(page).toHaveURL(/\/acts\//);
     await page.getByRole('button', { name: 'Сопоставить инженера' }).click();
     const engineerSelect = page.getByLabel('Учётная запись инженера');
     const firstEngineerValue = await engineerSelect.locator('option').nth(1).getAttribute('value');

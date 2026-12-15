@@ -14,6 +14,7 @@ function applySecurityHeaders(response: NextResponse, nonce: string): NextRespon
   response.headers.set('Content-Security-Policy', csp);
   response.headers.set('X-Frame-Options', 'DENY');
   response.headers.set('Permissions-Policy', PERMISSIONS_POLICY);
+  response.headers.set('Cache-Control', 'private, no-store');
   if (!isDevelopment) {
     response.headers.set('Strict-Transport-Security', PRODUCTION_HSTS);
   }

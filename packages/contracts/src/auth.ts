@@ -5,6 +5,30 @@ export const loginRequestSchema = z
   .object({
     email: z.string().min(1).max(254),
     password: z.string().min(1).max(128),
+    totp: z
+      .string()
+      .regex(/^\d{6}$/)
+      .optional(),
+    recoveryCode: z.string().min(8).max(64).optional(),
+  })
+  .strict();
+
+export const mfaPasswordSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+  })
+  .strict();
+
+export const mfaConfirmSchema = z
+  .object({
+    code: z.string().regex(/^\d{6}$/),
+  })
+  .strict();
+
+export const mfaDisableSchema = z
+  .object({
+    currentPassword: z.string().min(1).max(128),
+    code: z.string().min(6).max(64),
   })
   .strict();
 

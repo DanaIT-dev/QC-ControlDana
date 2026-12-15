@@ -121,7 +121,7 @@ export class AttachmentsController {
     @Res() reply: FastifyReply,
   ) {
     const range = typeof request.headers.range === 'string' ? request.headers.range : undefined;
-    const result = await this.attachments.content(user, attachmentId, range);
+    const result = await this.attachments.content(user, attachmentId, range, request);
     const inline = result.mimeType.startsWith('image/') || result.mimeType === 'application/pdf';
     reply.removeHeader('x-frame-options');
     reply.removeHeader('content-security-policy');

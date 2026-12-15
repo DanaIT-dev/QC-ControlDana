@@ -141,6 +141,51 @@ export {
   resolveAttachmentBucket,
 } from './object-storage';
 export {
+  EnvelopeCipher,
+  FieldDecryptError,
+  assertKeyFileMode,
+  assertKeyOutsideDirectory,
+  keyringFromRecords,
+  loadKeyringFile,
+  loadProcessKeyring,
+  resetKeyringForTests,
+  useKeyringForTests,
+} from './envelope-crypto';
+export type { CryptoPurpose, KeyMaterial, KeyStatus } from './envelope-crypto';
+export {
+  CONTENT_MAGIC,
+  ContentDecryptError,
+  contentKekId,
+  decryptContent,
+  encryptContent,
+  isEncryptedContent,
+  readStreamLimited,
+  sha256Buffer,
+} from './content-cipher';
+export {
+  encodeBase32,
+  generateRecoveryCode,
+  generateTotpSecret,
+  hashRecoveryCode,
+  normalizeRecoveryCode,
+  totpAuthUrl,
+  totpCode,
+  totpStep,
+  verifyTotp,
+} from './totp';
+export {
+  assertSensitiveMigrationTarget,
+  migrateSensitiveFields,
+  planSensitiveRow,
+} from './sensitive-field-migration';
+export type {
+  SensitiveFieldStore,
+  SensitiveMigrationReport,
+  SensitivePlan,
+  SensitiveSource,
+  StoredSensitive,
+} from './sensitive-field-migration';
+export {
   confirmedExposureSql,
   dropAnalyticsScopeSql,
   explainStatement,

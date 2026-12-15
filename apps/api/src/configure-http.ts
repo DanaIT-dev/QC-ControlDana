@@ -56,6 +56,7 @@ export async function configureHttpApp(
     Object.assign(request, { requestId });
     reply.header('x-request-id', requestId);
     reply.header('Permissions-Policy', PERMISSIONS_POLICY);
+    reply.header('Cache-Control', 'private, no-store');
     const contentType = request.headers['content-type'] ?? '';
     if (!contentType.includes('multipart/form-data')) {
       const length = Number(request.headers['content-length'] ?? 0);

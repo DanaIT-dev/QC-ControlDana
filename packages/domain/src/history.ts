@@ -49,6 +49,7 @@ export const AUDIT_ACTIONS = [
   'ATTACHMENT_REJECTED',
   'ATTACHMENT_SCAN_FAILED',
   'ATTACHMENT_ARCHIVED',
+  'ATTACHMENT_DOWNLOADED',
   'ACT_CHAT_MESSAGE_CREATED',
   'ADMIN_GRANTED',
   'ADMIN_REVOKED',
@@ -78,6 +79,13 @@ export const AUDIT_ACTIONS = [
   'LOGOUT_ALL',
   'SESSION_REJECTED_ARCHIVED_USER',
   'SESSION_REJECTED_VERSION_MISMATCH',
+  'SESSION_REVOKED',
+  'PASSWORD_HASH_UPGRADED',
+  'LOGIN_MFA_FAILED',
+  'MFA_ENROLLMENT_STARTED',
+  'MFA_ENABLED',
+  'MFA_DISABLED',
+  'MFA_RECOVERY_CODES_REGENERATED',
 ] as const;
 
 export type AuditAction = (typeof AUDIT_ACTIONS)[number];
@@ -133,6 +141,7 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction | string, string> = {
   ATTACHMENT_REJECTED: 'Вложение отклонено',
   ATTACHMENT_SCAN_FAILED: 'Не удалось проверить вложение',
   ATTACHMENT_ARCHIVED: 'Вложение архивировано',
+  ATTACHMENT_DOWNLOADED: 'Скачано вложение',
   ACT_CHAT_MESSAGE_CREATED: 'Сообщение в обсуждении акта',
   ADMIN_GRANTED: 'Назначены права администратора',
   ADMIN_REVOKED: 'Сняты права администратора',
@@ -162,6 +171,13 @@ export const AUDIT_ACTION_LABELS: Record<AuditAction | string, string> = {
   LOGOUT_ALL: 'Выход на всех устройствах',
   SESSION_REJECTED_ARCHIVED_USER: 'Сессия отклонена: пользователь архивирован',
   SESSION_REJECTED_VERSION_MISMATCH: 'Сессия отклонена: версия сессии устарела',
+  SESSION_REVOKED: 'Сессия отозвана',
+  PASSWORD_HASH_UPGRADED: 'Обновлён хеш пароля',
+  LOGIN_MFA_FAILED: 'Неверный код подтверждения',
+  MFA_ENROLLMENT_STARTED: 'Начато подключение второго фактора',
+  MFA_ENABLED: 'Включён второй фактор',
+  MFA_DISABLED: 'Отключён второй фактор',
+  MFA_RECOVERY_CODES_REGENERATED: 'Обновлены коды восстановления',
 };
 
 const HEADER_ACTIONS = new Set([
@@ -183,6 +199,7 @@ const ATTACHMENT_ACTIONS = new Set([
   'ATTACHMENT_REJECTED',
   'ATTACHMENT_SCAN_FAILED',
   'ATTACHMENT_ARCHIVED',
+  'ATTACHMENT_DOWNLOADED',
 ]);
 
 export interface HistoryEventSource {

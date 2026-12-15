@@ -1,6 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { PassThrough, Readable, Transform } from 'node:stream';
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Inject,
+  Injectable,
+  Logger,
+  NotFoundException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectQueue } from '@nestjs/bullmq';
 import type { Queue } from 'bullmq';
 import { imageSize } from 'image-size';
@@ -12,7 +18,15 @@ import {
   type AttachmentListResponse,
   type AttachmentCategory,
 } from '@sgr-registry/contracts';
-import { Prisma, currentRlsTransaction } from '@sgr-registry/database';
+import {
+  Prisma,
+  currentRlsTransaction,
+  decryptContent,
+  isEncryptedContent,
+  loadProcessKeyring,
+  readStreamLimited,
+  sha256Buffer,
+} from '@sgr-registry/database';
 import {
   ATTACHMENT_DUPLICATE_STATUSES,
   ATTACHMENT_MAX_BYTES,
@@ -37,6 +51,7 @@ import {
   canViewAttachmentOwner,
   categoriesForOwner,
   hasCapability,
+  redactLogText,
   isOversightRole,
   createAttachmentObjectKey,
   type AttachmentOwnerRef,
@@ -92,6 +107,8 @@ export class HashingLimiter extends Transform {
 
 @Injectable()
 export class AttachmentsService {
+  private readonly logger = new Logger(AttachmentsService.name);
+
   constructor(
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(ObjectStore) private readonly store: ObjectStore,
@@ -229,7 +246,12 @@ export class AttachmentsService {
     return this.toItem(user, updated, owner, assigned);
   }
 
-  async content(user: AuthenticatedUser, attachmentId: string, range?: string) {
+  async content(
+    user: AuthenticatedUser,
+    attachmentId: string,
+    range?: string,
+    request?: FastifyRequest,
+  ) {
     const { attachment, owner, assigned } = await this.withUserDb(user, null, () =>
       this.loadScoped(user, attachmentId),
     );
@@ -244,6 +266,29 @@ export class AttachmentsService {
       throw new NotFoundException('Запись не найдена');
     }
     assertOwnedObjectKey(attachment.objectKey, attachment.id);
+    if (request) {
+      try {
+        await this.withUserDb(user, request, () =>
+          this.prisma.client.$transaction((tx) =>
+            writeAuditLog(tx, {
+              ...actorContext(user, request),
+              action: 'ATTACHMENT_DOWNLOADED',
+              entityType: 'ATTACHMENT',
+              entityId: attachment.id,
+              parentEntityType: owner.type,
+              parentEntityId: ownerId(owner),
+              newValue: toJsonValue({ result: 'served', category: attachment.category }),
+            }),
+          ),
+        );
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'audit failed';
+        this.logger.warn(redactLogText(message));
+      }
+    }
+    if (attachment.contentEncryption) {
+      return this.encryptedContent(attachment);
+    }
     const object = await this.store.getStream(attachment.objectKey, range);
     return {
       body: object.Body as Readable,
@@ -252,6 +297,45 @@ export class AttachmentsService {
       filename: attachment.safeDisplayName,
       contentRange: object.ContentRange,
       status: range && object.ContentRange ? 206 : 200,
+    };
+  }
+
+  private async encryptedContent(attachment: {
+    objectKey: string | null;
+    sha256: string;
+    detectedMimeType: string | null;
+    safeDisplayName: string;
+    sizeBytes: number;
+  }) {
+    const keyring = loadProcessKeyring();
+    if (!keyring || !attachment.objectKey || !attachment.detectedMimeType) {
+      throw new ServiceUnavailableException('Файл временно недоступен');
+    }
+    const object = await this.store.getStream(attachment.objectKey);
+    const body = object.Body;
+    if (!body) {
+      throw new ServiceUnavailableException('Файл временно недоступен');
+    }
+    const bytes = await readStreamLimited(body as Readable, ATTACHMENT_MAX_BYTES + 4096);
+    if (!isEncryptedContent(bytes)) {
+      throw new ServiceUnavailableException('Файл временно недоступен');
+    }
+    let plain: Buffer;
+    try {
+      plain = decryptContent(keyring, bytes);
+    } catch {
+      throw new ServiceUnavailableException('Файл временно недоступен');
+    }
+    if (sha256Buffer(plain) !== attachment.sha256) {
+      throw new ServiceUnavailableException('Файл временно недоступен');
+    }
+    return {
+      body: Readable.from(plain),
+      mimeType: attachment.detectedMimeType,
+      size: plain.length,
+      filename: attachment.safeDisplayName,
+      contentRange: undefined,
+      status: 200,
     };
   }
 

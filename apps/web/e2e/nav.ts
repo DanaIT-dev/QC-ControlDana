@@ -8,11 +8,16 @@ export function isCompactNav(page: Page): boolean {
 
 export async function openMobileMenu(page: Page) {
   const trigger = page.getByRole('button', { name: 'Открыть меню' });
+  const dialog = page.getByRole('dialog');
   await expect(trigger).toBeVisible();
-  if ((await page.getByRole('dialog').count()) === 0) {
-    await trigger.click();
-  }
-  await expect(page.getByRole('dialog')).toBeVisible();
+  // The SSR button is clickable before hydration attaches the sheet handler.
+  await expect(trigger).toHaveAttribute('data-ready', '');
+  await expect(async () => {
+    if (!(await dialog.isVisible())) {
+      await trigger.click({ timeout: 3_000 });
+    }
+    await expect(dialog).toBeVisible({ timeout: 1_500 });
+  }).toPass({ timeout: 15_000 });
 }
 
 export async function clickPrimaryNavItem(page: Page, name: string) {

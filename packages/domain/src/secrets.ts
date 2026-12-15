@@ -32,6 +32,13 @@ export const SENSITIVE_AUDIT_KEYS = [
   'apiToken',
   'apiKey',
   'stackTrace',
+  'secretCipher',
+  'totpSecret',
+  'recoveryCode',
+  'recoveryCodes',
+  'otpauth',
+  'encryptionKey',
+  'wrappedDek',
 ] as const;
 
 const AUDIT_NON_SECRET_KEYS = new Set([
@@ -76,6 +83,13 @@ export const SENSITIVE_API_RESPONSE_KEYS = [
   'stack',
   'stackTrace',
   'rawScannerResponse',
+  'secretCipher',
+  'totpSecret',
+  'recoveryCode',
+  'recoveryCodes',
+  'otpauth',
+  'encryptionKey',
+  'wrappedDek',
 ] as const;
 
 const SENSITIVE_API_KEY_SET = new Set(SENSITIVE_API_RESPONSE_KEYS.map((key) => key.toLowerCase()));
@@ -143,6 +157,11 @@ const LOG_SECRET_PATTERNS: Array<[RegExp, string]> = [
   [/rediss?:\/\/[^\s'"]+/gi, 'redis://[redacted]'],
   [/\$argon2[^\s'"]+/g, '[redacted-password-hash]'],
   [/(?:smtp-password|session-id|csrf-token|set-cookie)\s*[:=]\s*\S+/gi, '[redacted-credential]'],
+  [/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '[redacted-email]'],
+  [/\+375\d{9}/g, '[redacted-phone]'],
+  [/otpauth:\/\/\S+/gi, '[redacted-otpauth]'],
+  [/Bearer\s+\S+/gi, 'Bearer [redacted]'],
+  [/sgr1\.[a-z]+\.[a-z0-9-]+(?:\.[A-Za-z0-9_-]+){4}/g, '[redacted-ciphertext]'],
 ];
 
 export function redactLogText(value: string): string {
