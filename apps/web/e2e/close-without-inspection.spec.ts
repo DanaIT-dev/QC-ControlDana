@@ -121,7 +121,7 @@ test('engineer submits a defect and closes the act without inspection', async ({
   await expect(dialog.getByText(/Ожидают проверки: 1/)).toBeVisible();
   await dialog.getByLabel('Причина закрытия без проверки').fill(reason);
   await dialog.getByRole('button', { name: 'Закрыть акт без проверки' }).click();
-  await expect(page.getByText('Акт закрыт без проверки', { exact: true })).toBeVisible();
+  await expect(page.getByText('Акт закрыт без проверки', { exact: true }).first()).toBeVisible();
   await expect(page.getByText(/Закрыл:.*Орлов/)).toBeVisible();
   await expect(page.getByText(reason)).toBeVisible();
   await page.reload();

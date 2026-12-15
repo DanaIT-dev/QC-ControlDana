@@ -164,8 +164,8 @@ test('unassigned engineer requests closure and an administrator confirms it', as
   await expect(decision.getByText(location)).toBeVisible();
   await noOverflow(page);
   await decision.getByRole('button', { name: 'Подтвердить закрытие без проверки' }).click();
-  await expect(page.getByText('Закрытие подтвердил:')).toBeVisible();
-  await expect(page.getByText('Инициатор:')).toBeVisible();
+  await expect(page.getByText('Согласовал закрытие:')).toBeVisible();
+  await expect(page.getByText('Запросил закрытие:')).toBeVisible();
   await expect(page.getByText(reason)).toBeVisible();
   await page.setViewportSize({ width: 360, height: 800 });
   await expect(page.getByText('Закрыт без проверки').first()).toBeVisible();
