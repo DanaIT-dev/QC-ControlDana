@@ -31,7 +31,7 @@ import type { AuthenticatedUser } from './authenticated-user.js';
 import { generateOpaqueToken, hashSessionId } from './crypto.js';
 import { Argon2PasswordHasher } from './password-hasher.js';
 import { AUTH_PRISMA_CLIENT } from './prisma.tokens.js';
-import type { PrismaClient } from '@sgr-registry/database';
+import { insertAuditLogRow, signUserRlsContext, type PrismaClient } from '@sgr-registry/database';
 import { RedisUnavailableError } from './redis.constants.js';
 import { clientIp } from './request-meta.js';
 import { isLoginRateLimited, RedisSessionStore } from './redis-session.store.js';
@@ -481,17 +481,42 @@ export class AuthService {
     requestId: string | null;
     newValue?: Record<string, unknown>;
   }): Promise<void> {
-    await this.prisma.auditLog.create({
-      data: {
-        actorUserId: input.actorUserId,
-        action: input.action,
-        entityType: input.entityType,
-        entityId: input.entityId,
-        newValue: input.newValue ? toJsonValue(input.newValue) : undefined,
-        ipAddress: input.ipAddress,
-        requestId: input.requestId,
-        occurredAt: new Date(),
-      },
+    const row = {
+      actorUserId: input.actorUserId,
+      actorName: null,
+      action: input.action,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      parentEntityType: null,
+      parentEntityId: null,
+      oldValue: null,
+      newValue: input.newValue ? toJsonValue(input.newValue) : null,
+      reason: null,
+      source: 'WEB' as const,
+      occurredAt: new Date(),
+      ipAddress: input.ipAddress,
+      requestId: input.requestId,
+    };
+    if (!input.actorUserId) {
+      await insertAuditLogRow(this.prisma, row);
+      return;
+    }
+    const actor = await this.prisma.user.findUnique({
+      where: { id: input.actorUserId },
+      select: { sessionVersion: true },
+    });
+    if (!actor) {
+      await insertAuditLogRow(this.prisma, { ...row, actorUserId: null });
+      return;
+    }
+    const token = signUserRlsContext(
+      { userId: input.actorUserId, sessionVersion: actor.sessionVersion },
+      loadConfig().RLS_CONTEXT_SECRET,
+    );
+    await this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT public.sgr_set_request_context(${token})`;
+      await insertAuditLogRow(tx, row);
+      await tx.$executeRaw`SELECT public.sgr_clear_request_context()`;
     });
   }
 }

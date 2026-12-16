@@ -210,7 +210,8 @@ describe('AuthService login secrets and dummy verify', () => {
     };
     const prisma = {
       user: { findUnique: vi.fn().mockResolvedValue(null) },
-      auditLog: { create: vi.fn().mockResolvedValue({}) },
+      auditLog: { create: vi.fn() },
+      $executeRaw: vi.fn().mockResolvedValue(1),
     };
     const service = new AuthService(prisma as never, sessions as never, hasher as never);
     const request = { headers: { 'x-request-id': 'req-1' }, ip: '127.0.0.1', socket: {} };
@@ -224,12 +225,68 @@ describe('AuthService login secrets and dummy verify', () => {
 
     expect(hasher.verify).toHaveBeenCalledWith('dummy-hash', 'Dana-SGR-Demo-2026!');
     expect(sessions.incrementLoginFailures).toHaveBeenCalled();
-    const audit = prisma.auditLog.create.mock.calls[0]?.[0]?.data as {
-      action: string;
-      newValue: Record<string, unknown>;
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    const auditSql = JSON.stringify(prisma.$executeRaw.mock.calls);
+    expect(auditSql).toContain('sgr_insert_audit_log');
+    expect(auditSql).not.toContain('INSERT INTO');
+    expect(auditSql).toContain('LOGIN_FAILED');
+    expect(auditSql).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!|sessionId/);
+  });
+
+  it('binds a known user login failure to verified context instead of a direct insert', async () => {
+    const hasher = {
+      hash: vi.fn(),
+      hashUnchecked: vi.fn(),
+      verify: vi.fn().mockResolvedValue(false),
     };
-    expect(audit.action).toBe('LOGIN_FAILED');
-    expect(JSON.stringify(audit)).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!|sessionId/);
+    const sessions: SessionStore = {
+      save: vi.fn(),
+      get: vi.fn(),
+      delete: vi.fn(),
+      deleteAllForUser: vi.fn(),
+      peekLoginFailures: vi.fn().mockResolvedValue({ emailCount: 0, ipCount: 0 }),
+      incrementLoginFailures: vi
+        .fn()
+        .mockResolvedValue({ count: 1, ttlSeconds: 30, limited: false }),
+      resetLoginFailures: vi.fn(),
+    };
+    const statements: string[] = [];
+    const tx = {
+      $executeRaw: vi.fn(async (query: TemplateStringsArray, ...values: unknown[]) => {
+        statements.push(`${String(query)} ${JSON.stringify(values)}`);
+        return 1;
+      }),
+    };
+    const prisma = {
+      user: {
+        findUnique: vi.fn(async (args: { where: { email?: string; id?: string } }) => {
+          if (args.where.email) {
+            return {
+              id: 'user-1',
+              status: 'ACTIVE',
+              sessionVersion: 4,
+              credentials: { passwordHash: 'stored-hash' },
+            };
+          }
+          return { sessionVersion: 4 };
+        }),
+      },
+      auditLog: { create: vi.fn() },
+      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<void>) => fn(tx)),
+    };
+    const service = new AuthService(prisma as never, sessions as never, hasher as never);
+    await expect(
+      service.login(
+        { email: 'engineer@example.sgr.local', password: 'Dana-SGR-Demo-2026!' },
+        { headers: { 'x-request-id': 'req-2' }, ip: '127.0.0.1', socket: {} } as never,
+      ),
+    ).rejects.toMatchObject({ message: AUTH_LOGIN_FAILED_MESSAGE });
+    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(statements[0]).toContain('sgr_set_request_context');
+    expect(statements[1]).toContain('sgr_insert_audit_log');
+    expect(statements[1]).toContain('LOGIN_FAILED');
+    expect(statements[2]).toContain('sgr_clear_request_context');
+    expect(JSON.stringify(statements)).not.toMatch(/passwordHash|Dana-SGR-Demo-2026!/);
   });
 
   it('fails closed when the session store is unavailable', async () => {
